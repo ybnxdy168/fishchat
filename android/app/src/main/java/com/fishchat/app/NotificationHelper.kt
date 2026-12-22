@@ -27,7 +27,7 @@ class NotificationHelper(private val context: Context) {
         manager.deleteNotificationChannel("fishchat_messages")
         val messages = NotificationChannel(
             CHANNEL_MESSAGES,
-            "鱼塘聊天消息（顶部弹窗）",
+            "FishChat消息（顶部弹窗）",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = "收到电脑端新消息时提醒并弹窗"
@@ -38,7 +38,7 @@ class NotificationHelper(private val context: Context) {
         }
         val service = NotificationChannel(
             CHANNEL_SERVICE,
-            "鱼塘聊天后台连接",
+            "FishChat后台连接",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = "保持和电脑端的连接，用来接收消息"
@@ -129,7 +129,7 @@ class NotificationHelper(private val context: Context) {
         )
         return NotificationCompat.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("鱼塘聊天")
+            .setContentTitle("FishChat")
             .setContentText("正在接收电脑端消息")
             .setOngoing(true)
             .setSilent(true)

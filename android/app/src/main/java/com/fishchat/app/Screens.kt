@@ -151,7 +151,7 @@ fun ContactsScreen(onOpenChat: (String) -> Unit) {
     val handlePairing: (String) -> Unit = { contents ->
         val info = PairingQr.parse(contents)
         if (info == null) {
-            scope.launch { snackbar.showSnackbar("二维码不是鱼塘聊天的配对码") }
+            scope.launch { snackbar.showSnackbar("二维码不是FishChat的配对码") }
         } else {
             val contact = ChatManager.pairContact(info)
             scope.launch { snackbar.showSnackbar("已连接：${contact.name}") }
@@ -188,7 +188,7 @@ fun ContactsScreen(onOpenChat: (String) -> Unit) {
                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setOrientationLocked(false)
                     .setBeepEnabled(false)
-                    .setPrompt("对准电脑上的鱼塘聊天二维码"),
+                    .setPrompt("对准电脑上的FishChat二维码"),
             )
         } else {
             scope.launch { snackbar.showSnackbar("需要相机权限才能扫码连接") }
@@ -202,7 +202,7 @@ fun ContactsScreen(onOpenChat: (String) -> Unit) {
                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setOrientationLocked(false)
                     .setBeepEnabled(false)
-                    .setPrompt("对准电脑上的鱼塘聊天二维码"),
+                    .setPrompt("对准电脑上的FishChat二维码"),
             )
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -272,7 +272,7 @@ fun ContactsScreen(onOpenChat: (String) -> Unit) {
             TopAppBar(
                 title = {
                     Column {
-                        Text("鱼塘聊天", fontWeight = FontWeight.SemiBold)
+                        Text("FishChat", fontWeight = FontWeight.SemiBold)
                         Text(
                             text = if (contacts.isEmpty()) "把电脑装进口袋" else "${contacts.size} 台电脑",
                             style = MaterialTheme.typography.bodySmall,
@@ -530,9 +530,9 @@ private fun openInstaller(context: Context, apkFile: File): String? {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(settings)
-            "已下载更新包。请允许「鱼塘聊天」安装未知应用，然后回来再点一次「更新」。"
+            "已下载更新包。请允许「FishChat」安装未知应用，然后回来再点一次「更新」。"
         } catch (_: Exception) {
-            "请先在系统设置里允许「鱼塘聊天」安装未知应用，再点一次更新。"
+            "请先在系统设置里允许「FishChat」安装未知应用，再点一次更新。"
         }
     }
     return try {
@@ -567,7 +567,7 @@ private fun EmptyContacts(modifier: Modifier = Modifier) {
             Text("还没有电脑", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "点右下角的 +，填上电脑的地址和配对 token。\n电脑开着 DSH，手机就能找到小肥鱼。",
+                "点右下角的 +，填上电脑的地址和配对 token。\n电脑开着 DSH，手机就能连上你的对话。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -729,7 +729,7 @@ private fun ContactEditorDialog(
     onDismiss: () -> Unit,
     onSave: (Contact) -> Unit,
 ) {
-    var name by rememberSaveable { mutableStateOf(existing?.name ?: "小肥鱼") }
+    var name by rememberSaveable { mutableStateOf(existing?.name ?: "我的电脑") }
     var address by rememberSaveable { mutableStateOf(existing?.address ?: "") }
     var token by rememberSaveable { mutableStateOf(existing?.token ?: "") }
     var allowSelfSigned by rememberSaveable { mutableStateOf(existing?.allowSelfSigned ?: false) }
@@ -751,7 +751,7 @@ private fun ContactEditorDialog(
                         error = null
                     },
                     label = { Text("名称") },
-                    placeholder = { Text("小肥鱼 / 大肥鱼") },
+                    placeholder = { Text("电脑 A / 电脑 B") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -809,7 +809,7 @@ private fun ContactEditorDialog(
                     )
                 }
                 Text(
-                    text = "token 在电脑的 DSH 设置 → 鱼塘聊天 里查看。",
+                    text = "token 在电脑的 DSH 设置 → FishChat 里查看。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

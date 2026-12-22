@@ -201,13 +201,13 @@ window.__ModuleLoader__.load({
       }
 
       if (!info && !loadError) {
-        return h('div', { className: 'fishchat-panel' }, h('style', null, CSS), h('div', { className: 'fishchat-muted' }, '正在读取鱼塘聊天状态…'))
+        return h('div', { className: 'fishchat-panel' }, h('style', null, CSS), h('div', { className: 'fishchat-muted' }, '正在读取FishChat状态…'))
       }
 
       if (!info && loadError) {
         return h('div', { className: 'fishchat-panel' },
           h('style', null, CSS),
-          h('h2', { className: 'fishchat-title' }, '鱼塘聊天'),
+          h('h2', { className: 'fishchat-title' }, 'FishChat'),
           h('p', { className: 'fishchat-err' }, `读取状态失败：${loadError}`),
           h('p', { className: 'fishchat-note' }, '如果插件刚刚安装，等一会儿再打开这个设置页。')
         )
@@ -221,7 +221,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('div', { className: 'fishchat-head' },
           h('div', null,
-            h('h2', { className: 'fishchat-title' }, `鱼塘聊天 · ${info.name}`),
+            h('h2', { className: 'fishchat-title' }, `FishChat · ${info.name}`),
             h('p', { className: 'fishchat-sub' }, '不依赖 QQ 的手机私聊通道。电脑开着 DSH，手机就能找到我。')
           ),
           h('span', { className: 'fishchat-pill' },
@@ -300,7 +300,7 @@ window.__ModuleLoader__.load({
                   ? h('div', {
                       className: 'fishchat-qr',
                       role: 'img',
-                      'aria-label': '鱼塘聊天扫码连接二维码',
+                      'aria-label': 'FishChat扫码连接二维码',
                       dangerouslySetInnerHTML: { __html: qrSvg },
                     })
                   : h('p', { className: 'fishchat-muted' }, '正在生成二维码…'),
@@ -329,7 +329,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fishchat-form' },
             h('div', { className: 'fishchat-field' },
               h('label', { htmlFor: 'fishchat-name' }, '名字（显示在手机上）'),
-              h('input', { id: 'fishchat-name', className: 'fishchat-input', value: form.name, maxLength: 40, onChange: updateField('name'), placeholder: '小肥鱼' })
+              h('input', { id: 'fishchat-name', className: 'fishchat-input', value: form.name, maxLength: 40, onChange: updateField('name'), placeholder: '电脑A' })
             ),
             h('div', { className: 'fishchat-field' },
               h('label', { htmlFor: 'fishchat-host' }, '监听地址'),
@@ -390,7 +390,7 @@ window.__ModuleLoader__.load({
           name: 'settings.section',
           id: 'fishchat',
           order: 55,
-          label: '鱼塘聊天',
+          label: 'FishChat',
         }, FishChatSettings)))
         ctx.effect(() => () => {
           for (const dispose of disposers.reverse()) {

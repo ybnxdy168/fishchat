@@ -1,11 +1,11 @@
-# 鱼塘聊天 — DSH Host 插件
+# FishChat — DSH Host 插件
 # 默认只监听本机 127.0.0.1:8765。要用 Tailscale 直连时，请把 host 改成 0.0.0.0
-# （也可以在 DSH 设置 → 鱼塘聊天 里改，设置页会保存到插件自己的 state.json）。
+# （也可以在 DSH 设置 → FishChat 里改，设置页会保存到插件自己的 state.json）。
 - insert:
     - id: fishchat
       name: '@local/fishchat'
       config:
-        name: 小肥鱼
+        name: 我的电脑
         host: 127.0.0.1
         port: 8765
         maxHistory: 500

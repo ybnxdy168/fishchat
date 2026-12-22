@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "鱼塘聊天",
+    "title": "FishChat",
     "description": "不依赖 QQ 的手机私聊通道：在 DSH 里运行 WebSocket 服务，手机 App 用地址和 token 配对，与当前会话双向收发消息。"
   }
 }

@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
                 val contact = ChatManager.pairContact(info)
                 pendingOpenContact.value = contact.id
             } else {
-                Toast.makeText(this, "二维码不是鱼塘聊天的配对码", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "二维码不是FishChat的配对码", Toast.LENGTH_SHORT).show()
             }
             intent.data = null
         }

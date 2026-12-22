@@ -1,10 +1,10 @@
-# 鱼塘聊天（FishChat）— DSH 插件
+# FishChat— DSH 插件
 
 不依赖 QQ / NapCat 的手机私聊通道。插件在 DSH 进程里启动一个本地 WebSocket 服务，安卓 App 用「地址 + token」配对后，把消息送进当前 DSH 会话，并把会话回复推回手机。
 
 ## 功能
 
-- 默认监听 `127.0.0.1:8765`，地址、端口、名字、历史条数可在 DSH「设置 → 鱼塘聊天」里修改。
+- 默认监听 `127.0.0.1:8765`，地址、端口、名字、历史条数可在 DSH「设置 → FishChat」里修改。
 - 每个插件实例自动生成随机 token（显示 / 复制 / 重置），App 认证失败会被直接断开。
 - 收到手机文字 → `agent.followup(...)` 送进当前会话；会话里的助手消息逐条推回手机。
 - 助手消息里的 Markdown 图片链接（例如 `![猫咪探头](http://127.0.0.1:59882/x-nekowhale-stickers/...gif)`）会由插件下载（≤2MB，image/*），转成带图片数据的助手图片消息；说明文字写入 `caption`。旧历史里的这类消息会在启动/同步时迁移并回补，手机不再显示 URL。
@@ -33,7 +33,7 @@
     - id: fishchat
       name: '@local/fishchat'
       config:
-        name: 小肥鱼
+        name: 我的电脑
         host: 127.0.0.1
         port: 8765
         maxHistory: 500
@@ -60,4 +60,4 @@ node test/protocol.test.mjs
 
 ## 安装
 
-在 DSH 里以本地 bundle 安装这个目录（需要当前 profile 有 `plugin_manager`）。安装后服务随 DSH 启动，设置页出现在「设置 → 鱼塘聊天」。
+在 DSH 里以本地 bundle 安装这个目录（需要当前 profile 有 `plugin_manager`）。安装后服务随 DSH 启动，设置页出现在「设置 → FishChat」。

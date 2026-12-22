@@ -2,7 +2,7 @@
   "name": "@local/fishchat",
   "version": "1.0.0",
   "private": true,
-  "description": "鱼塘聊天：不依赖 QQ 的手机私聊通道（DSH WebSocket 服务端）",
+  "description": "FishChat：不依赖 QQ 的手机私聊通道（DSH WebSocket 服务端）",
   "type": "module",
   "main": "./index.js",
   "exports": {
