@@ -32,6 +32,9 @@ object ChatManager {
     @Volatile
     private var activeChatId: String? = null
 
+    @Volatile
+    private var foreground = false
+
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     @Synchronized
@@ -59,13 +62,38 @@ object ChatManager {
             storage = storage,
             clientId = clientId,
             scope = scope,
-            isChatActive = { id -> activeChatId == id },
+            isChatActive = { id -> foreground && activeChatId == id },
             onNewMessage = { sender, message, unread ->
                 notificationHelper.showMessage(sender, message, unread)
             },
         )
 
     fun session(contactId: String): ChatSession? = sessions[contactId]
+
+    /**
+     * Keyword search for one conversation. It walks everything saved in local
+     * storage (not only the loaded window) and merges the live session so
+     * pending messages still show up. Newest result first.
+     */
+    fun searchMessages(contactId: String, query: String): List<ChatMessage> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val merged = LinkedHashMap<String, ChatMessage>()
+        if (::storage.isInitialized) {
+            for (message in storage.searchMessages(contactId, needle)) {
+                merged[message.id] = message
+            }
+        }
+        val live = sessions[contactId]?.messages?.value.orEmpty()
+        for (message in live) {
+            if (message.searchableText().contains(needle, ignoreCase = true)) {
+                merged[message.id] = message
+            }
+        }
+        return merged.values.sortedWith(
+            compareByDescending<ChatMessage> { it.ts }.thenByDescending { it.seq ?: 0L }
+        )
+    }
 
     fun notificationStatus(): NotificationStatus =
         if (::notificationHelper.isInitialized) {
@@ -135,7 +163,11 @@ object ChatManager {
         }
     }
 
-    fun isChatActive(contactId: String): Boolean = activeChatId == contactId
+    fun isChatActive(contactId: String): Boolean = foreground && activeChatId == contactId
+
+    fun setAppForeground(value: Boolean) {
+        foreground = value
+    }
 
     fun reconnectAll() {
         for (session in sessions.values) {

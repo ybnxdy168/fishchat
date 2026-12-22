@@ -25,6 +25,7 @@ class NotificationHelper(private val context: Context) {
         // A fresh channel id gives the message channel a clean HIGH importance
         // even if the user or an older build had silenced the previous one.
         manager.deleteNotificationChannel("fishchat_messages")
+        manager.deleteNotificationChannel("fishchat_messages_v2")
         val messages = NotificationChannel(
             CHANNEL_MESSAGES,
             "FishChat消息（顶部弹窗）",
@@ -95,7 +96,7 @@ class NotificationHelper(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setContentIntent(pending)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setWhen(message.ts)
@@ -143,7 +144,7 @@ class NotificationHelper(private val context: Context) {
         MESSAGE_ID_BASE + (contactId.hashCode() and 0x7fffffff) % 100000
 
     companion object {
-        const val CHANNEL_MESSAGES = "fishchat_messages_v2"
+        const val CHANNEL_MESSAGES = "fishchat_messages_v3"
         const val CHANNEL_SERVICE = "fishchat_service"
         const val SERVICE_NOTIFICATION_ID = 1001
         private const val MESSAGE_ID_BASE = 20000

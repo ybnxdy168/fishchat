@@ -1,13 +1,20 @@
 package com.fishchat.app
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Base64
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 
 data class PreparedImage(
@@ -165,4 +172,72 @@ private fun applyOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     if (transformed !== bitmap) bitmap.recycle()
     return transformed
+}
+
+/**
+ * Decodes a chat image and saves it into the phone gallery under
+ * Pictures/FishChat. On Android 10+ this goes through MediaStore and needs no
+ * storage permission; on Android 8/9 it writes the public Pictures folder
+ * (the caller is expected to have WRITE_EXTERNAL_STORAGE there).
+ */
+fun saveImageBase64ToGallery(
+    context: Context,
+    base64: String,
+    displayName: String?,
+    mimeType: String?,
+): Result<String> {
+    val bytes = try {
+        Base64.decode(base64, Base64.DEFAULT)
+    } catch (error: Exception) {
+        return Result.failure(error)
+    }
+    if (bytes.isEmpty()) return Result.failure(IllegalArgumentException("图片内容为空"))
+    val mime = mimeType?.lowercase()?.takeIf { ALLOWED_IMAGE_TYPES.contains(it) } ?: "image/png"
+    val extension = extensionFor(mime)
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+        .format(java.util.Date())
+    val rawBase = displayName.orEmpty()
+        .substringBeforeLast('.')
+        .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
+        .trim('_')
+        .take(60)
+    val safeBase = rawBase.ifBlank { "fishchat" }
+    val name = "${safeBase}_$stamp.$extension"
+
+    val resolver = context.contentResolver
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/FishChat")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return Result.failure(IllegalStateException("无法创建相册文件"))
+            try {
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法写入相册文件")
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            } catch (error: Exception) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+            Result.success("相册/FishChat/$name")
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "FishChat",
+            )
+            if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("无法创建相册目录")
+            val file = File(dir, name)
+            file.outputStream().use { it.write(bytes) }
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mime), null)
+            Result.success("相册/FishChat/$name")
+        }
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 }

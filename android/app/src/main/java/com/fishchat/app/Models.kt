@@ -39,6 +39,19 @@ data class ChatMessage(
     val caption: String? = null,
 )
 
+/** Everything a local text search should look at for one message. */
+fun ChatMessage.searchableText(): String = buildString {
+    if (text.isNotBlank()) append(text)
+    if (!caption.isNullOrBlank()) {
+        if (isNotEmpty()) append('\n')
+        append(caption)
+    }
+    if (!fileName.isNullOrBlank()) {
+        if (isNotEmpty()) append('\n')
+        append(fileName)
+    }
+}
+
 /** Server messages sort by seq; locally pending messages stay at the bottom. */
 fun sortMessages(list: List<ChatMessage>): List<ChatMessage> =
     list.sortedWith(
@@ -74,3 +87,5 @@ fun pruneImageData(list: List<ChatMessage>, keep: Int = MAX_IMAGES_WITH_DATA): L
 
 const val MAX_IMAGES_WITH_DATA = 20
 const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
+/** The computer side keeps caption text at 500 chars; never send more than it keeps. */
+const val MAX_CAPTION_CHARS = 500

@@ -1,6 +1,8 @@
 package com.fishchat.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +16,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.Toast
 import android.util.Base64
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -22,8 +25,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +44,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,9 +58,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -89,18 +99,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,7 +141,10 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsScreen(onOpenChat: (String) -> Unit) {
+fun ContactsScreen(
+    onOpenChat: (String) -> Unit,
+    onOpenDiary: () -> Unit = {},
+) {
     val contacts by ChatManager.contacts.collectAsStateWithLifecycle()
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -281,6 +303,9 @@ fun ContactsScreen(onOpenChat: (String) -> Unit) {
                     }
                 },
                 actions = {
+                    TextButton(onClick = onOpenDiary) {
+                        Text("日记")
+                    }
                     TextButton(onClick = { showScanMenu = true }) {
                         Text("扫码")
                     }
@@ -851,7 +876,6 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    BackHandler { onBack() }
     val messages by session.messages.collectAsStateWithLifecycle()
     val connection by session.connection.collectAsStateWithLifecycle()
     val generating by session.generating.collectAsStateWithLifecycle()
@@ -861,23 +885,50 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var inputFocused by remember { mutableStateOf(false) }
     var initialScrollDone by remember { mutableStateOf(false) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var searchRunning by remember { mutableStateOf(false) }
+    var highlightId by remember { mutableStateOf<String?>(null) }
+    var viewerMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var pendingJump by remember { mutableStateOf<ChatMessage?>(null) }
+    var pendingImages by remember { mutableStateOf<List<PreparedImage>>(emptyList()) }
+    var pendingCaption by remember { mutableStateOf("") }
+    var preparingImages by remember { mutableStateOf(false) }
+    BackHandler {
+        if (searchOpen) {
+            searchOpen = false
+            searchQuery = ""
+            searchResults = emptyList()
+        } else {
+            onBack()
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
+                preparingImages = true
                 val prepared = withContext(Dispatchers.IO) {
-                    try {
-                        prepareImageForUpload(context, uri)
-                    } catch (_: Exception) {
-                        null
+                    uris.mapNotNull { uri ->
+                        try {
+                            prepareImageForUpload(context, uri)
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
                 }
-                if (prepared == null) {
+                preparingImages = false
+                if (prepared.isEmpty()) {
                     snackbar.showSnackbar("图片太大、读取失败或格式不支持")
-                } else if (!session.sendImage(prepared.bytes, prepared.mimeType, prepared.fileName)) {
-                    snackbar.showSnackbar("图片太大，发送失败")
+                } else {
+                    if (prepared.size < uris.size) {
+                        snackbar.showSnackbar("有 ${uris.size - prepared.size} 张图片读取失败，已跳过")
+                    }
+                    pendingImages = prepared
+                    pendingCaption = ""
                 }
             }
         }
@@ -936,6 +987,46 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
             session.clearError()
         }
     }
+    // Search runs on IO against the whole locally saved history (plus the live
+    // session), debounced so typing does not re-parse prefs on every key.
+    LaunchedEffect(searchOpen, searchQuery, messages.size) {
+        if (!searchOpen || searchQuery.isBlank()) {
+            searchResults = emptyList()
+            searchRunning = false
+            return@LaunchedEffect
+        }
+        searchRunning = true
+        delay(200)
+        val found = withContext(Dispatchers.IO) {
+            ChatManager.searchMessages(contact.id, searchQuery)
+        }
+        searchResults = found
+        searchRunning = false
+    }
+    LaunchedEffect(highlightId) {
+        val id = highlightId ?: return@LaunchedEffect
+        delay(3000)
+        if (highlightId == id) highlightId = null
+    }
+    // A search result tap closes the search and lands on that message; the
+    // bubble gets a temporary highlight border so it is easy to spot.
+    LaunchedEffect(pendingJump, searchOpen) {
+        val target = pendingJump ?: return@LaunchedEffect
+        if (searchOpen) return@LaunchedEffect
+        val list = session.messages.value
+        val index = list.indexOfFirst {
+            it.id == target.id ||
+                (target.clientMsgId != null && it.clientMsgId == target.clientMsgId) ||
+                (target.seq != null && it.seq == target.seq)
+        }
+        pendingJump = null
+        if (index >= 0) {
+            listState.scrollToItem(index)
+            highlightId = list[index].id
+        } else {
+            snackbar.showSnackbar("这条消息不在当前会话记录里")
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -943,27 +1034,54 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    IconButton(onClick = {
+                        if (searchOpen) {
+                            searchOpen = false
+                            searchQuery = ""
+                            searchResults = emptyList()
+                        } else {
+                            onBack()
+                        }
+                    }) {
+                        Icon(
+                            imageVector = if (searchOpen) Icons.Default.Close else Icons.Default.ArrowBack,
+                            contentDescription = if (searchOpen) "关闭搜索" else "返回",
+                        )
                     }
                 },
                 title = {
-                    Column {
+                    if (searchOpen) {
                         Text(
-                            text = contact.name,
+                            text = "搜索聊天记录",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text(
-                            text = chatStatusLabel(connection, generating),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (connection == ConnectionState.AUTH_FAILED) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
+                    } else {
+                        Column {
+                            Text(
+                                text = contact.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = chatStatusLabel(connection, generating),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (connection == ConnectionState.AUTH_FAILED) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (!searchOpen) {
+                        IconButton(onClick = { searchOpen = true }) {
+                            Icon(Icons.Default.Search, contentDescription = "搜索聊天记录")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -989,105 +1107,264 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
                 }
             }
 
-            if (messages.isEmpty()) {
-                Box(
+            if (searchOpen) {
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🐟", fontSize = 48.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (connection == ConnectionState.CONNECTED) "打个招呼吧" else "正在连接…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(messages, key = { it.id }) { message ->
-                        MessageBubble(message = message, onRetry = { session.retryMessage(message.id) })
-                    }
-                }
-            }
-
-            if (generating) {
-                Text(
-                    text = "正在回复…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
                 ) {
                     OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = { Text("说点什么…") },
-                        maxLines = 4,
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("搜索当前会话的消息") },
+                        singleLine = true,
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { inputFocused = it.isFocused },
-                        leadingIcon = {
-                            IconButton(onClick = {
-                                imagePicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            }) {
-                                Icon(Icons.Default.Add, contentDescription = "发送图片或表情包")
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "清空")
+                                }
                             }
                         },
                     )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            val text = input
-                            input = ""
-                            session.sendText(text)
-                        },
-                        enabled = input.isNotBlank(),
+                    when {
+                        searchQuery.isBlank() -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "输入关键词，搜索这个会话里保存的消息",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        searchRunning && searchResults.isEmpty() -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "正在搜索…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        searchResults.isEmpty() -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "没有找到包含“${searchQuery.trim()}”的消息",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "找到 ${searchResults.size} 条",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(searchResults, key = { "search-${it.id}" }) { message ->
+                                    SearchResultRow(
+                                        message = message,
+                                        query = searchQuery,
+                                        onClick = {
+                                            searchOpen = false
+                                            searchQuery = ""
+                                            searchResults = emptyList()
+                                            pendingJump = message
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (messages.isEmpty()) {
+                    Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (input.isNotBlank()) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            ),
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Send,
-                            contentDescription = "发送",
-                            tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("🐟", fontSize = 48.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (connection == ConnectionState.CONNECTED) "打个招呼吧" else "正在连接…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(messages, key = { it.id }) { message ->
+                            MessageBubble(
+                                message = message,
+                                highlighted = highlightId == message.id,
+                                onRetry = { session.retryMessage(message.id) },
+                                onImageClick = { viewerMessage = message },
+                            )
+                        }
+                    }
+                }
+
+                if (generating) {
+                    Text(
+                        text = "正在回复…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+
+                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            placeholder = { Text("说点什么…") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { inputFocused = it.isFocused },
+                            leadingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        imagePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                    enabled = !preparingImages,
+                                ) {
+                                    if (preparingImages) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.Add, contentDescription = "从相册选择图片（可多选）")
+                                    }
+                                }
+                            },
                         )
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                val text = input
+                                input = ""
+                                session.sendText(text)
+                            },
+                            enabled = input.isNotBlank(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (input.isNotBlank()) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Send,
+                                contentDescription = "发送",
+                                tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    if (pendingImages.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingImages = emptyList()
+                pendingCaption = ""
+            },
+            title = { Text("发送 ${pendingImages.size} 张图片") },
+            text = {
+                Column {
+                    Text(
+                        text = "每张图片会单独发成一条图片消息，说明文字跟着第一张一起发。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = pendingCaption,
+                        onValueChange = { pendingCaption = it.take(MAX_CAPTION_CHARS) },
+                        placeholder = { Text("加一句说明（可选）") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("${pendingCaption.length}/$MAX_CAPTION_CHARS") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val images = pendingImages
+                    val caption = pendingCaption
+                    pendingImages = emptyList()
+                    pendingCaption = ""
+                    val sent = session.sendImages(images, caption)
+                    if (sent <= 0) {
+                        scope.launch { snackbar.showSnackbar("图片太大，发送失败") }
+                    }
+                }) { Text("发送") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingImages = emptyList()
+                    pendingCaption = ""
+                }) { Text("取消") }
+            },
+        )
+    }
+
+    viewerMessage?.let { message ->
+        ImageViewerDialog(message = message, onDismiss = { viewerMessage = null })
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: ChatMessage, onRetry: () -> Unit) {
+private fun MessageBubble(
+    message: ChatMessage,
+    highlighted: Boolean = false,
+    onRetry: () -> Unit,
+    onImageClick: () -> Unit = {},
+) {
     val isUser = message.role == "user"
+    val context = LocalContext.current
     val bubbleColor = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     val contentColor = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val shape = if (isUser) {
@@ -1097,6 +1374,12 @@ private fun MessageBubble(message: ChatMessage, onRetry: () -> Unit) {
     }
     val failed = isUser && message.status == MessageStatus.FAILED
     val sending = isUser && message.status == MessageStatus.SENDING
+    // 仅助手消息可复制：文字消息复制正文，图片消息复制 caption。
+    val copyText = if (isUser) {
+        null
+    } else {
+        (if (message.kind == "image") message.caption else message.text)?.takeIf { it.isNotBlank() }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1106,13 +1389,22 @@ private fun MessageBubble(message: ChatMessage, onRetry: () -> Unit) {
             color = bubbleColor,
             contentColor = contentColor,
             shape = shape,
+            border = if (highlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
             modifier = Modifier
                 .widthIn(max = 320.dp)
                 .clip(shape)
-                .clickable(enabled = failed, onClick = onRetry),
+                .combinedClickable(
+                    enabled = failed || copyText != null,
+                    onClickLabel = if (failed) "重试发送" else null,
+                    onLongClickLabel = if (copyText != null) "复制" else null,
+                    onClick = { if (failed) onRetry() },
+                    onLongClick = {
+                        if (copyText != null) copyTextToClipboard(context, copyText)
+                    },
+                ),
         ) {
             if (message.kind == "image") {
-                ImageMessageContent(message)
+                ImageMessageContent(message, onImageClick)
             } else {
                 Text(
                     text = message.text.ifBlank { if (message.kind == "image") "[图片]" else "" },
@@ -1137,7 +1429,7 @@ private fun MessageBubble(message: ChatMessage, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun ImageMessageContent(message: ChatMessage) {
+private fun ImageMessageContent(message: ChatMessage, onImageClick: () -> Unit) {
     val base64 = message.imageBase64
     if (base64.isNullOrBlank()) {
         ImageCaptionText(message)
@@ -1176,14 +1468,143 @@ private fun ImageMessageContent(message: ChatMessage) {
             },
             modifier = Modifier
                 .widthIn(max = 240.dp)
-                .heightIn(max = 320.dp),
+                .heightIn(max = 320.dp)
+                .clickable(onClick = onImageClick),
         )
-        if (!message.caption.isNullOrBlank()) {
+        // The computer side stores a phone caption in the image message's
+        // text; older/local data may carry it in caption instead. Show either,
+        // once.
+        val caption = message.caption?.takeIf { it.isNotBlank() }
+            ?: message.text.takeIf { it.isNotBlank() && it != "[图片]" }
+        if (!caption.isNullOrBlank()) {
             Text(
-                text = message.caption,
+                text = caption,
                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
+        }
+    }
+}
+
+@Composable
+private fun ImageViewerDialog(message: ChatMessage, onDismiss: () -> Unit) {
+    val base64 = message.imageBase64 ?: return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawable by produceState<Drawable?>(initialValue = null, key1 = base64) {
+        value = withContext(Dispatchers.IO) { decodeDrawableBase64(context, base64) }
+    }
+    val current = drawable
+    DisposableEffect(current) {
+        onDispose {
+            if (current != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) stopAnimated(current)
+        }
+    }
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var saving by remember { mutableStateOf(false) }
+    val saveNow: () -> Unit = {
+        if (!saving) {
+            saving = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    saveImageBase64ToGallery(context, base64, message.fileName, message.mediaType)
+                }
+                saving = false
+                val text = result.fold(
+                    onSuccess = { "已保存到相册：$it" },
+                    onFailure = { "保存失败：${it.message ?: "未知错误"}" },
+                )
+                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            saveNow()
+        } else {
+            Toast.makeText(context, "没有存储权限，保存不了", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val requestSave: () -> Unit = {
+        val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            saveNow()
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (current != null) {
+                    AndroidView(
+                        factory = { viewContext ->
+                            ImageView(viewContext).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                setContentDescription(message.text.ifBlank { "图片" })
+                            }
+                        },
+                        update = { view ->
+                            if (view.drawable !== current) view.setImageDrawable(current)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) startAnimatedIfNeeded(current)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
+                    )
+                } else {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val next = (scale * zoom).coerceIn(1f, 5f)
+                            scale = next
+                            offset = if (next > 1f) offset + pan else Offset.Zero
+                        }
+                    },
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = requestSave, enabled = !saving) {
+                    Text(if (saving) "保存中…" else "保存", color = Color.White)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
+                }
+            }
         }
     }
 }
@@ -1196,12 +1617,101 @@ private fun ImageCaptionText(message: ChatMessage) {
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (!message.caption.isNullOrBlank()) {
+        if (!message.caption.isNullOrBlank() && message.caption != message.text) {
             Text(
                 text = message.caption,
                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(message: ChatMessage, query: String, onClick: () -> Unit) {
+    val highlightColor = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (message.role == "user") "我" else "对方",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = formatClock(message.ts),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (message.kind == "image") {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "图片",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = highlightKeyword(searchSnippet(message, query), query, highlightColor),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun searchSnippet(message: ChatMessage, query: String, maxLength: Int = 100): String {
+    val candidates = buildList {
+        if (message.text.isNotBlank() && message.text != "[图片]") add(message.text)
+        message.caption?.takeIf { it.isNotBlank() }?.let { add(it) }
+        message.fileName?.takeIf { it.isNotBlank() }?.let { add(it) }
+        if (message.kind == "image") add("[图片]")
+    }
+    val raw = candidates.firstOrNull { it.contains(query, ignoreCase = true) }
+        ?: candidates.firstOrNull()
+        ?: message.text
+    val source = raw.replace(Regex("\\s+"), " ").trim()
+    if (source.length <= maxLength) return source
+    val hit = source.indexOf(query, ignoreCase = true).let { if (it < 0) 0 else it }
+    val start = (hit - maxLength / 3).coerceIn(0, (source.length - maxLength).coerceAtLeast(0))
+    val end = (start + maxLength).coerceAtMost(source.length)
+    return (if (start > 0) "…" else "") + source.substring(start, end) + (if (end < source.length) "…" else "")
+}
+
+private fun highlightKeyword(source: String, query: String, color: Color): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty()) return AnnotatedString(source)
+    return buildAnnotatedString {
+        var index = 0
+        while (index < source.length) {
+            val hit = source.indexOf(needle, index, ignoreCase = true)
+            if (hit < 0) {
+                append(source.substring(index))
+                break
+            }
+            if (hit > index) append(source.substring(index, hit))
+            withStyle(
+                SpanStyle(
+                    color = color,
+                    fontWeight = FontWeight.Bold,
+                    background = color.copy(alpha = 0.16f),
+                )
+            ) {
+                append(source.substring(hit, hit + needle.length))
+            }
+            index = hit + needle.length
         }
     }
 }
@@ -1227,6 +1737,12 @@ private fun connectionColor(state: ConnectionState): Color = when (state) {
     ConnectionState.CONNECTING, ConnectionState.AUTHENTICATING, ConnectionState.RECONNECTING -> Color(0xFFF59E0B)
     ConnectionState.AUTH_FAILED -> Color(0xFFE5484D)
     ConnectionState.DISCONNECTED -> Color(0xFF9CA3AF)
+}
+
+private fun copyTextToClipboard(context: Context, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("FishChat 消息", text))
+    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
 }
 
 private fun formatClock(ts: Long): String {

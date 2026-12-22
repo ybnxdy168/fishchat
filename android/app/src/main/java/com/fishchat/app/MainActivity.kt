@@ -1,10 +1,14 @@
 package com.fishchat.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,6 +33,7 @@ class MainActivity : ComponentActivity() {
         ChatManager.init(applicationContext)
         consumeOpenIntent(intent)
         requestNotificationPermissionIfNeeded()
+        requestIgnoreBatteryOptimizationIfNeeded()
         startChatService()
         enableEdgeToEdge()
         setContent {
@@ -79,6 +84,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestIgnoreBatteryOptimizationIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val prefs = getSharedPreferences("fishchat", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_battery_optimization", false)) return
+        val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (power?.isIgnoringBatteryOptimizations(packageName) == true) return
+        prefs.edit().putBoolean("asked_battery_optimization", true).apply()
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                // The system may not expose this screen; the service still runs while in foreground.
+            }
+        }
+    }
+
     private fun startChatService() {
         try {
             ContextCompat.startForegroundService(this, Intent(this, FishChatService::class.java))
@@ -89,8 +117,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ChatManager.setAppForeground(true)
         ChatManager.reconnectAll()
         startChatService()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ChatManager.setAppForeground(false)
     }
 
     companion object {
@@ -105,18 +139,25 @@ private fun FishChatApp(
     onOpenConsumed: () -> Unit = {},
 ) {
     var currentChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDiary by rememberSaveable { mutableStateOf(false) }
     val contacts by ChatManager.contacts.collectAsStateWithLifecycle()
 
     LaunchedEffect(openContactId) {
         if (!openContactId.isNullOrBlank()) {
             currentChatId = openContactId
+            showDiary = false
             onOpenConsumed()
         }
     }
 
     val activeId = currentChatId
-    if (activeId == null) {
-        ContactsScreen(onOpenChat = { currentChatId = it })
+    if (showDiary) {
+        DiaryScreen(onBack = { showDiary = false })
+    } else if (activeId == null) {
+        ContactsScreen(
+            onOpenChat = { currentChatId = it },
+            onOpenDiary = { showDiary = true },
+        )
     } else {
         val contact = contacts.firstOrNull { it.id == activeId }
         if (contact == null) {

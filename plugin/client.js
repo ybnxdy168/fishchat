@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const STATE_PATH = '/fishchat/state'
     const CONFIG_PATH = '/fishchat/config'
     const RESET_PATH = '/fishchat/reset-token'
+    const SESSIONS_PATH = '/fishchat/sessions'
 
     const CSS = `
 .fishchat-panel { display:flex; flex-direction:column; gap:16px; padding:4px 0 32px; color:var(--dsw-alias-label-primary, #1f2328); font-size:14px; line-height:1.55; }
@@ -68,6 +69,9 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState({ name: '', host: '', port: '8765', sessionId: '', maxHistory: '500', tls: false, apkPath: '', pairAddress: '' })
       const [showToken, setShowToken] = useState(false)
       const [busy, setBusy] = useState('')
+      const [sessions, setSessions] = useState([])
+      const [sessionsError, setSessionsError] = useState('')
+      const [sessionsBusy, setSessionsBusy] = useState(false)
       const [notice, setNotice] = useState('')
       const [actionError, setActionError] = useState('')
       const [qrSvg, setQrSvg] = useState('')
@@ -116,6 +120,23 @@ window.__ModuleLoader__.load({
         load()
         const timer = setInterval(load, 2000)
         return () => { stopped = true; clearInterval(timer) }
+      }, [])
+
+      const loadSessions = async () => {
+        setSessionsBusy(true)
+        setSessionsError('')
+        try {
+          const data = await fetchJson(SESSIONS_PATH)
+          setSessions(Array.isArray(data.sessions) ? data.sessions : [])
+        } catch (error) {
+          setSessionsError(String(error.message || error))
+        } finally {
+          setSessionsBusy(false)
+        }
+      }
+
+      useEffect(() => {
+        loadSessions()
       }, [])
 
       const updateField = (key) => (event) => {
@@ -216,6 +237,24 @@ window.__ModuleLoader__.load({
       const running = Boolean(info.listening)
       const modeFixed = info.boundSession && info.boundSession.mode === 'fixed'
       const bound = info.boundSession || {}
+      const sameId = (a, b) => {
+        const norm = (value) => String(value || '').replace(/^session-/, '')
+        return norm(a) !== '' && norm(a) === norm(b)
+      }
+      const sessionOptions = Array.isArray(sessions) ? [...sessions] : []
+      if (form.sessionId && !sessionOptions.some((s) => s && sameId(s.id, form.sessionId))) {
+        sessionOptions.push({
+          id: form.sessionId,
+          title: sameId(bound.id, form.sessionId) ? (bound.title || '') : '',
+          alive: Boolean(bound.alive && sameId(bound.id, form.sessionId)),
+        })
+      }
+      const sessionLabelText = (s) => {
+        const title = s && s.title ? String(s.title) : ''
+        const id = s && s.id ? String(s.id) : ''
+        const name = title ? `${title}（${id}）` : id
+        return s && s.alive === false ? `${name} · 未打开` : name
+      }
 
       return h('div', { className: 'fishchat-panel' },
         h('style', null, CSS),
@@ -340,8 +379,27 @@ window.__ModuleLoader__.load({
               h('input', { id: 'fishchat-port', className: 'fishchat-input', value: form.port, inputMode: 'numeric', onChange: updateField('port'), placeholder: '8765' })
             ),
             h('div', { className: 'fishchat-field' },
-              h('label', { htmlFor: 'fishchat-session' }, '固定会话 ID（可留空）'),
-              h('input', { id: 'fishchat-session', className: 'fishchat-input fishchat-mono', value: form.sessionId, onChange: updateField('sessionId'), placeholder: '留空 = 自动跟随当前会话' })
+              h('label', { htmlFor: 'fishchat-session' }, '固定会话（可留空，自动跟随最近会话）'),
+              h('div', { className: 'fishchat-token-row' },
+                h('select', {
+                  id: 'fishchat-session',
+                  className: 'fishchat-input fishchat-mono',
+                  style: { flex: '1 1 260px', minWidth: 0 },
+                  value: form.sessionId,
+                  onChange: updateField('sessionId'),
+                },
+                  h('option', { value: '' }, '留空 = 自动跟随最近发言的会话'),
+                  ...sessionOptions.map((s) => h('option', { key: s.id, value: s.id }, sessionLabelText(s)))
+                ),
+                h('button', {
+                  className: 'fishchat-btn',
+                  type: 'button',
+                  disabled: sessionsBusy,
+                  onClick: loadSessions,
+                }, sessionsBusy ? '刷新中…' : '刷新会话清单')
+              ),
+              sessionsError ? h('span', { className: 'fishchat-err' }, `会话清单读取失败：${sessionsError}`) : null,
+              h('span', { className: 'fishchat-muted' }, '列表里没有？先在电脑上打开那个会话，再点「刷新会话清单」。')
             ),
             h('div', { className: 'fishchat-field' },
               h('label', { htmlFor: 'fishchat-history' }, '历史条数'),
@@ -364,7 +422,7 @@ window.__ModuleLoader__.load({
             h('button', { className: 'fishchat-btn primary', type: 'button', disabled: busy === 'save', onClick: save }, busy === 'save' ? '保存中…' : '保存'),
             h('span', { className: 'fishchat-muted' }, '改监听地址、端口或 TLS 会自动重启服务')
           ),
-          h('p', { className: 'fishchat-note' }, '留空固定会话时，手机会跟着你最近在电脑上发言的那个会话；填了会话 ID 就只和那个会话聊。'),
+          h('p', { className: 'fishchat-note' }, '留空固定会话时，手机会跟着你最近在电脑上发言的那个会话；选了固定会话就只和那个会话聊。'),
           h('p', { className: 'fishchat-note' }, '开启 TLS 会在数据目录生成自签证书；手机 App 必须勾选「允许自签证书」。自签证书不校验证书链，适合自己配对的两端；需要严格校验时请用 Tailscale 或换成受信任的证书。'),
           h('p', { className: 'fishchat-note' }, '更新包路径是给手机 App 里「更新」按钮用的：App 会用当前 token 查询并下载这个 APK。同目录有 output-metadata.json 时会自动读 versionCode/versionName；更新包必须和手机当前安装包同签名，每次发版记得把 versionCode 加一。')
         ),

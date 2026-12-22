@@ -211,11 +211,46 @@ class ChatSession(
     }
 
     @Synchronized
-    fun sendImage(bytes: ByteArray, mimeType: String, fileName: String?): Boolean {
+    fun sendImage(bytes: ByteArray, mimeType: String, fileName: String?, caption: String? = null): Boolean {
         if (bytes.isEmpty() || bytes.size > MAX_IMAGE_BYTES) return false
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val message = buildImageMessage(bytes, mimeType, fileName, cleanCaption(caption))
+        sendLocalMessageLocked(message)
+        return true
+    }
+
+    /**
+     * Send several pictures picked in one go. Every picture becomes its own
+     * image message; the shared caption rides on the first one so the computer
+     * receives (and stores) it exactly once and never drops it.
+     */
+    @Synchronized
+    fun sendImages(images: List<PreparedImage>, caption: String?): Int {
+        val usable = images.filter { it.bytes.isNotEmpty() && it.bytes.size <= MAX_IMAGE_BYTES }
+        if (usable.isEmpty()) return 0
+        val sharedCaption = cleanCaption(caption)
+        usable.forEachIndexed { index, image ->
+            val message = buildImageMessage(
+                bytes = image.bytes,
+                mimeType = image.mimeType,
+                fileName = image.fileName,
+                caption = if (index == 0) sharedCaption else null,
+            )
+            sendLocalMessageLocked(message)
+        }
+        return usable.size
+    }
+
+    private fun cleanCaption(raw: String?): String? =
+        raw?.trim()?.take(MAX_CAPTION_CHARS)?.takeIf { it.isNotEmpty() }
+
+    private fun buildImageMessage(
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String?,
+        caption: String?,
+    ): ChatMessage {
         val id = UUID.randomUUID().toString()
-        val message = ChatMessage(
+        return ChatMessage(
             id = id,
             role = "user",
             text = "",
@@ -227,10 +262,9 @@ class ChatSession(
             kind = "image",
             mediaType = mimeType,
             fileName = fileName?.take(120),
-            imageBase64 = base64,
+            imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+            caption = caption,
         )
-        sendLocalMessageLocked(message)
-        return true
     }
 
     private fun sendLocalMessageLocked(message: ChatMessage) {
@@ -263,6 +297,11 @@ class ChatSession(
                 .put("mime", message.mediaType ?: "image/jpeg")
                 .put("name", message.fileName ?: "")
                 .put("data", data)
+                // The computer plugin reads the caption from payload.text
+                // (limit 500 chars) and keeps it as the stored message text;
+                // also send caption for protocol-compatible peers.
+                .put("text", message.caption ?: "")
+                .put("caption", message.caption ?: "")
         } else {
             obj.put("type", "send").put("text", message.text)
         }

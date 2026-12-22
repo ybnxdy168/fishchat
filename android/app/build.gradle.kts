@@ -13,13 +13,26 @@ android {
         applicationId = "com.fishchat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 11
+        versionName = "1.10.0"
+    }
+
+    signingConfigs {
+        create("fishchat") {
+            storeFile = rootProject.file("fishchat-signing.jks")
+            storePassword = "fishchat123456"
+            keyAlias = "fishchat"
+            keyPassword = "fishchat123456"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fishchat")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fishchat")
         }
     }
 

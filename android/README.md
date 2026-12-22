@@ -6,7 +6,7 @@ Kotlin + Jetpack Compose 的手机端。多联系人、WebSocket 自动重连、
 - **图片 / 表情包**：输入框左侧 `+` 打开系统图片选择器，`ImageUtils` 压缩/转码后通过 WebSocket 的 `image` 消息发送；聊天里用 `ImageDecoder` + `AnimatedImageDrawable` 显示（GIF 循环播放；Android 8 回退 BitmapFactory 静态图）。
 - **返回键**：`ChatScreen` 用 `BackHandler` 把系统返回键接回联系人列表。
 - **手动更新**：联系人列表右上角「更新」→ `UpdateClient` 用当前 contact 的 token 查询电脑端 `/fishchat/update/info`，下载 `/fishchat/update/app.apk`，校验大小和 SHA-256 后通过 `FileProvider` 打开系统安装界面。Android 8+ 第一次需要允许「安装未知应用」。
-- 当前版本 `versionCode 7` / `versionName 1.6.0`；以后发版要同时加 `versionCode` 并保持同一签名密钥。
+- 当前版本 `versionCode 8` / `versionName 1.7.0`；以后发版要同时加 `versionCode` 并保持同一签名密钥。
 - 发图片和「从相册选二维码」都走系统照片选择器（`PickVisualMedia`），App 没有申请读取整个相册的权限，只拿到选中那张图的读取授权。
 - 助手发来的 Markdown 表情包/图片 URL 由电脑端插件下载并转成图片消息；App 直接显示图片，图片下方的 `caption` 显示原说明文字；GIF 循环播放动画（Android 9+）。
 - 点开聊天时用 `scrollToItem` 直接落到最新消息，之后的新消息才用 `animateScrollToItem`；聊天列表在输入框获得焦点或软键盘弹出后也会自动滚到最新消息，避免键盘盖住最新一条。

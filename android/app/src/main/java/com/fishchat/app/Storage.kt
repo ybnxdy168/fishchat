@@ -71,47 +71,76 @@ class Storage(context: Context) {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val role = obj.optString("role", "").let { if (it == "user" || it == "assistant") it else "assistant" }
-                val kind = obj.optString("kind", "text").let { if (it == "image") "image" else "text" }
-                val text = obj.optString("text", "")
-                if (kind != "image" && text.isEmpty()) continue
-                val seqRaw = obj.optLong("seq", -1L)
-                val seq = if (seqRaw > 0) seqRaw else null
-                val rawStatus = obj.optString("status", MessageStatus.SENT.name)
-                var status = try {
-                    MessageStatus.valueOf(rawStatus)
-                } catch (_: Exception) {
-                    MessageStatus.SENT
-                }
-                // A message left in SENDING when the process died may or may not
-                // have reached the computer. Showing it as failed is honest, and
-                // the resend dedupe makes retrying safe.
-                if (status == MessageStatus.SENDING) status = MessageStatus.FAILED
-                val id = obj.optString("id", "").ifBlank {
-                    obj.optString("clientMsgId", "").ifBlank { seq?.let { "s-$it" } ?: UUID.randomUUID().toString() }
-                }
-                out.add(
-                    ChatMessage(
-                        id = id,
-                        role = role,
-                        text = text,
-                        ts = obj.optLong("ts", System.currentTimeMillis()),
-                        seq = seq,
-                        clientMsgId = obj.optString("clientMsgId", "").ifBlank { null },
-                        clientId = obj.optString("clientId", "").ifBlank { null },
-                        status = status,
-                        kind = kind,
-                        mediaType = obj.optString("mediaType", "").ifBlank { null },
-                        fileName = obj.optString("name", "").ifBlank { null },
-                        imageBase64 = obj.optString("data", "").ifBlank { null },
-                        caption = obj.optString("caption", "").ifBlank { null },
-                    )
-                )
+                val message = parseStoredMessage(obj, includeImageData = true) ?: continue
+                out.add(message)
             }
         } catch (_: Exception) {
             // Ignore a torn local cache; the server still has the durable history.
         }
         return pruneImageData(sortMessages(out.takeLast(MAX_LOCAL_MESSAGES)))
+    }
+
+    /**
+     * Search every message saved for a contact in SharedPreferences, including
+     * entries older than the loaded window. Image payloads are skipped so a
+     * search never drags base64 photos through memory.
+     */
+    @Synchronized
+    fun searchMessages(contactId: String, query: String): List<ChatMessage> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val out = mutableListOf<ChatMessage>()
+        val raw = prefs.getString(messagesKey(contactId), "[]") ?: "[]"
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val message = parseStoredMessage(obj, includeImageData = false) ?: continue
+                if (message.searchableText().contains(needle, ignoreCase = true)) {
+                    out.add(message)
+                }
+            }
+        } catch (_: Exception) {
+            // A torn cache yields partial search results instead of a crash.
+        }
+        return out
+    }
+
+    private fun parseStoredMessage(obj: JSONObject, includeImageData: Boolean): ChatMessage? {
+        val role = obj.optString("role", "").let { if (it == "user" || it == "assistant") it else "assistant" }
+        val kind = obj.optString("kind", "text").let { if (it == "image") "image" else "text" }
+        val text = obj.optString("text", "")
+        if (kind != "image" && text.isEmpty()) return null
+        val seqRaw = obj.optLong("seq", -1L)
+        val seq = if (seqRaw > 0) seqRaw else null
+        val rawStatus = obj.optString("status", MessageStatus.SENT.name)
+        var status = try {
+            MessageStatus.valueOf(rawStatus)
+        } catch (_: Exception) {
+            MessageStatus.SENT
+        }
+        // A message left in SENDING when the process died may or may not
+        // have reached the computer. Showing it as failed is honest, and
+        // the resend dedupe makes retrying safe.
+        if (status == MessageStatus.SENDING) status = MessageStatus.FAILED
+        val id = obj.optString("id", "").ifBlank {
+            obj.optString("clientMsgId", "").ifBlank { seq?.let { "s-$it" } ?: UUID.randomUUID().toString() }
+        }
+        return ChatMessage(
+            id = id,
+            role = role,
+            text = text,
+            ts = obj.optLong("ts", System.currentTimeMillis()),
+            seq = seq,
+            clientMsgId = obj.optString("clientMsgId", "").ifBlank { null },
+            clientId = obj.optString("clientId", "").ifBlank { null },
+            status = status,
+            kind = kind,
+            mediaType = obj.optString("mediaType", "").ifBlank { null },
+            fileName = obj.optString("name", "").ifBlank { null },
+            imageBase64 = if (includeImageData) obj.optString("data", "").ifBlank { null } else null,
+            caption = obj.optString("caption", "").ifBlank { null },
+        )
     }
 
     @Synchronized

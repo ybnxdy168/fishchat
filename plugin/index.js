@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import {
-  appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync,
+  appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url)
 const qrcode = require('./vendor/qrcode.cjs')
 
 export const name = 'fishchat'
-export const version = '1.0.0'
+export const version = '1.1.0'
 export const PROTOCOL = 1
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
@@ -352,7 +352,10 @@ export function apply(ctx, config = {}) {
     const apkVersionCode = Number(override.apkVersionCode ?? rawConfig.apkVersionCode ?? 0) || 0
     const apkVersionName = cleanText(override.apkVersionName, cleanText(rawConfig.apkVersionName, ''))
     const pairAddress = cleanText(override.pairAddress, cleanText(rawConfig.pairAddress, ''))
-    return { name, host, port, sessionId, maxHistory, tls, apkPath, apkVersionCode, apkVersionName, pairAddress }
+    const diaryCandidate = cleanText(override.diaryDir, cleanText(rawConfig.diaryDir, ''))
+      || [join(process.cwd(), '日记'), 'D:/dsh-workspace/日记'].find((p) => existsSync(p))
+      || join(process.cwd(), '日记')
+    return { name, host, port, sessionId, maxHistory, tls, apkPath, apkVersionCode, apkVersionName, pairAddress, diaryDir: resolve(expandHome(diaryCandidate)) }
   }
 
   let current = settings()
@@ -360,6 +363,60 @@ export function apply(ctx, config = {}) {
   let seq = state.lastSeq
   let diskLines = 0
   let updateCache = { key: '', info: null }
+
+  function localDateString(date = new Date()) {
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, '0')
+    const d = String(date.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  // Shared diary: every `YYYY-MM.md` in the diary folder, each `## MM-DD ...`
+  // heading is one entry. Both fish (and the phone) read this same folder.
+  function readDiaryEntries() {
+    const dir = current.diaryDir
+    const entries = []
+    if (!dir || !existsSync(dir)) return entries
+    let names = []
+    try {
+      names = readdirSync(dir).filter((name) => /^\d{4}-\d{2}\.md$/.test(name)).sort()
+    } catch {
+      return entries
+    }
+    for (const name of names) {
+      const month = name.slice(0, 7)
+      let content = ''
+      try {
+        content = readFileSync(join(dir, name), 'utf8')
+      } catch {
+        continue
+      }
+      // Strip a BOM so the first heading still matches.
+      if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
+      let currentEntry = null
+      let index = 0
+      for (const line of content.split(/\r?\n/)) {
+        const match = /^##\s+(?:(\d{4})-)?(\d{2})-(\d{2})\s*(.*)$/.exec(line)
+        if (match) {
+          if (currentEntry) entries.push(currentEntry)
+          index += 1
+          currentEntry = {
+            id: `${month}:${match[2]}-${match[3]}:${index}`,
+            date: `${month.slice(0, 4)}-${match[2]}-${match[3]}`,
+            month,
+            heading: String(match[4] || '').trim(),
+            content: '',
+          }
+        } else if (currentEntry) {
+          currentEntry.content += line + '\n'
+        }
+      }
+      if (currentEntry) entries.push(currentEntry)
+    }
+    for (const entry of entries) entry.content = entry.content.trim()
+    entries.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+    return entries
+  }
 
   function getUpdateInfo() {
     const configured = cleanText(current.apkPath, '')
@@ -555,38 +612,18 @@ export function apply(ctx, config = {}) {
       broadcast({ type: 'message', ...stored })
       return
     }
-    if (imageParts.length === 1) {
-      const caption = parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('')
-        .trim()
-      const image = await fetchImageForChat(imageParts[0].url, imageParts[0].alt)
-      if (!image) {
-        const stored = appendMessage('assistant', source)
-        broadcast({ type: 'message', ...stored })
-        log(`助手消息里的图片链接没能转换：${imageParts[0].url}`)
-        return
-      }
-      const stored = appendMessage('assistant', imageParts[0].alt || '[图片]', {
-        kind: 'image',
-        mediaType: image.mediaType,
-        name: image.name,
-        ...(caption ? { caption } : {}),
-        data: image.data,
-      })
+    // 文图分离：图片之外的文字合成一条纯文本消息先发（去掉图片 Markdown，
+    // 空白就不发），每张图片再各自作为独立图片消息发，不带 caption。
+    const plainText = parts
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('')
+      .trim()
+    if (plainText) {
+      const stored = appendMessage('assistant', plainText)
       broadcast({ type: 'message', ...stored })
-      log(`助手图片 → 手机：${image.mediaType}`)
-      return
     }
-    for (const part of parts) {
-      if (part.type === 'text') {
-        const plain = part.text.trim()
-        if (!plain) continue
-        const stored = appendMessage('assistant', plain)
-        broadcast({ type: 'message', ...stored })
-        continue
-      }
+    for (const part of imageParts) {
       const image = await fetchImageForChat(part.url, part.alt)
       if (!image) {
         const fallback = `![${part.alt || ''}](${part.url})`
@@ -617,23 +654,51 @@ export function apply(ctx, config = {}) {
         const parts = splitMarkdownImages(message.text)
         const images = parts.filter((part) => part.type === 'image')
         if (images.length !== 1) continue
-        const caption = parts
+        const plainText = parts
           .filter((part) => part.type === 'text')
           .map((part) => part.text)
           .join('')
           .trim()
         const image = await fetchImageForChat(images[0].url, images[0].alt)
         if (!image) continue
+        if (plainText) {
+          // 新形态：原 seq 留给纯文本消息（旧的 Markdown 链接文本被纠正），
+          // 图片作为一条新的独立消息追加在后面，不带 caption。
+          const textMessage = {
+            seq: message.seq,
+            role: 'assistant',
+            text: plainText,
+            ts: message.ts,
+            migrated: true,
+          }
+          const imageMessage = {
+            seq: ++seq,
+            role: 'assistant',
+            text: images[0].alt || '[图片]',
+            ts: message.ts,
+            kind: 'image',
+            mediaType: image.mediaType,
+            name: image.name,
+            data: image.data,
+          }
+          messages[i] = textMessage
+          messages.push(imageMessage)
+          compactMessages()
+          broadcast({ type: 'message', ...textMessage })
+          broadcast({ type: 'message', ...imageMessage })
+          log(`历史助手图片消息已拆分：seq ${textMessage.seq}（文字） / ${imageMessage.seq}（图片）`)
+          continue
+        }
         const updated = {
           ...message,
+          text: images[0].alt || '[图片]',
           kind: 'image',
           mediaType: image.mediaType,
           name: image.name,
-          text: images[0].alt || '[图片]',
-          ...(caption ? { caption } : {}),
           data: image.data,
           migrated: true,
         }
+        delete updated.caption
         messages[i] = updated
         compactMessages()
         broadcast({ type: 'message', ...updated })
@@ -740,6 +805,120 @@ export function apply(ctx, config = {}) {
     } catch {
       return ''
     }
+  }
+
+  function sessionTitleOf(value) {
+    try {
+      const service = ctx.get ? ctx.get('sessionTitle') : undefined
+      const info = service && typeof service.get === 'function' ? service.get(value) : undefined
+      const title = cleanText(info && info.title, '')
+      if (title) return title
+    } catch {}
+    try {
+      return cleanText(
+        value && (value.title || value.session?.title || value.session?.header?.title || value.header?.title),
+        '',
+      )
+    } catch {
+      return ''
+    }
+  }
+
+  // Session list for the settings page. It mirrors dsh-qq-link's lookup
+  // (live sessions from the `sessions` service, fall back to agents, then the
+  // on-disk session cache) so a session that isn't currently loaded in a tab
+  // can still be picked, with `alive` telling the page whether it's loaded.
+  function listAvailableSessions() {
+    const out = []
+    const index = new Map()
+    const archived = new Set()
+    try {
+      const registry = ctx.get ? ctx.get('workspaceRegistry') : undefined
+      for (const id of (registry && registry.archivedSessionIds) || []) archived.add(String(id))
+    } catch {}
+
+    const add = (id, title, alive) => {
+      const cleanId = cleanText(id, '')
+      if (!cleanId || archived.has(cleanId)) return
+      const key = normId(cleanId)
+      const existing = index.get(key)
+      if (existing) {
+        if (alive) existing.alive = true
+        if (!existing.title && title) existing.title = cleanText(title, '')
+        return
+      }
+      const item = { id: cleanId, title: cleanText(title, ''), alive: Boolean(alive) }
+      index.set(key, item)
+      out.push(item)
+    }
+
+    try {
+      const service = (ctx.get ? ctx.get('sessions') : undefined) || ctx.sessions
+      let items = []
+      if (service) {
+        if (typeof service.list === 'function') {
+          items = service.list() || []
+        } else if (service.list && typeof service.list.getSnapshot === 'function') {
+          const snapshot = service.list.getSnapshot() || {}
+          items = Array.isArray(snapshot.items) ? snapshot.items : (snapshot.byId ? Object.values(snapshot.byId) : [])
+        }
+        if (!items.length && typeof service.getSnapshot === 'function') {
+          const snapshot = service.getSnapshot() || {}
+          items = Array.isArray(snapshot.items) ? snapshot.items : (snapshot.byId ? Object.values(snapshot.byId) : [])
+        }
+      }
+      for (const session of items || []) {
+        try {
+          if (!session) continue
+          if (session.header && session.header.origin === 'subagent') continue
+          const id = session.id || session.sessionId || session.session?.id
+          if (!id) continue
+          add(id, sessionTitleOf(session), true)
+        } catch {}
+      }
+    } catch {}
+
+    try {
+      const agents = ctx.get ? ctx.get('agents') : undefined
+      let list = []
+      if (agents) {
+        if (typeof agents.roots === 'function') list = agents.roots() || []
+        else if (typeof agents.list === 'function') list = agents.list() || []
+      }
+      for (const agent of list || []) {
+        try {
+          if (!agent) continue
+          if (agent.session && agent.session.header && agent.session.header.origin === 'subagent') continue
+          const id = agentId(agent)
+          if (!id) continue
+          add(id, sessionLabel(agent), true)
+        } catch {}
+      }
+    } catch {}
+
+    try {
+      const dir = join(DSH_HOME, 'storages', 'session_projcache', 'sessions')
+      if (existsSync(dir)) {
+        for (const name of readdirSync(dir)) {
+          if (!name.endsWith('.json')) continue
+          const id = name.slice(0, -5)
+          if (archived.has(id)) continue
+          let record = null
+          try {
+            record = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+          } catch {
+            continue
+          }
+          const rows = (record && record.record && record.record.rows) || {}
+          const subagent = rows.subagent && rows.subagent.val && rows.subagent.val.identity
+          if (subagent) continue
+          const title = rows.title && typeof rows.title.val === 'string' ? rows.title.val : ''
+          add(id, title, false)
+        }
+      }
+    } catch {}
+
+    return out
   }
 
   function boundInfo() {
@@ -1418,6 +1597,77 @@ export function apply(ctx, config = {}) {
           return
         }
 
+        if (url.pathname === '/fishchat/diary' || url.pathname === '/fishchat/diary/request') {
+          if (!safeEqual(bearerToken(req), state.token)) {
+            sendJson(res, { ok: false, message: '认证失败：token 不对' }, 401)
+            return
+          }
+          if (url.pathname === '/fishchat/diary') {
+            if (req.method !== 'GET') {
+              sendJson(res, { ok: false, message: 'method not allowed' }, 405)
+              return
+            }
+            const today = localDateString()
+            const entries = readDiaryEntries()
+            const writtenToday = entries.some((entry) => entry.date === today)
+            sendJson(res, {
+              ok: true,
+              today,
+              writtenToday,
+              author: current.name,
+              diaryDir: current.diaryDir,
+              entries: entries.slice(0, 120),
+            })
+            return
+          }
+          if (req.method !== 'POST') {
+            sendJson(res, { ok: false, message: 'method not allowed' }, 405)
+            return
+          }
+          const today = localDateString()
+          const before = readDiaryEntries().some((entry) => entry.date === today)
+          let agent
+          try {
+            agent = await resolveTargetAgent()
+          } catch (error) {
+            log(`日记请求寻找会话失败：${error?.message || error}`)
+          }
+          if (!agent || typeof agent.followup !== 'function') {
+            sendJson(res, {
+              ok: false,
+              code: 'no_session',
+              message: current.sessionId
+                ? `找不到指定会话（${current.sessionId}），请先在 DSH 里把它打开`
+                : '当前没有打开的 DSH 会话，请先在电脑上打开一个会话',
+            }, 503)
+            return
+          }
+          const month = today.slice(0, 7)
+          const prompt = before
+            ? `（来自手机 FishChat 日记页）主人在手机上又点了「写一篇新的」。今天是 ${today}，共享日记里今天已经有一篇了——请把新的内容补进今天那一节（或重写今天这一节，不要重复新开一节），写进共享日记目录 ${current.diaryDir} 的当月文件 ${month}.md；照旧写完后发一份到 QQ 空间。写好了回一句短话就行。`
+            : `（来自手机 FishChat 日记页）主人在手机上点了「写一篇新的」。请写今天的日记（${today}），按平时的格式写进共享日记目录 ${current.diaryDir} 的当月文件 ${month}.md（没有就新建），写完照旧发一份到 QQ 空间。写好了回一句短话就行。`
+          const dshMessageId = randomUUID()
+          remember(phoneMessageIds, dshMessageId)
+          try {
+            await agent.followup({
+              id: dshMessageId,
+              role: 'user',
+              content: [{ type: 'text', text: prompt }],
+              source: { kind: 'fishchat' },
+            })
+          } catch (error) {
+            phoneMessageIds.delete(dshMessageId)
+            log(`日记请求转入 DSH 失败：${error?.message || error}`)
+            sendJson(res, { ok: false, message: `转入会话失败：${error?.message || error}` }, 500)
+            return
+          }
+          setBound(agentId(agent), '手机日记请求')
+          setGenerating(true)
+          log(`手机日记请求 → DSH（${today}${before ? '，今天已写过' : ''}）`)
+          sendJson(res, { ok: true, today, writtenToday: before, triggered: true })
+          return
+        }
+
         if (url.pathname === '/fishchat/update/info' || url.pathname === '/fishchat/update/app.apk') {
           if (req.method !== 'GET') {
             sendJson(res, { ok: false, message: 'method not allowed' }, 405)
@@ -1594,6 +1844,7 @@ export function apply(ctx, config = {}) {
       sessionId: current.sessionId,
       maxHistory: current.maxHistory,
       apkPath: current.apkPath,
+      diaryDir: current.diaryDir,
       update: (() => {
         const info = getUpdateInfo()
         return info.available
@@ -1656,6 +1907,16 @@ export function apply(ctx, config = {}) {
     sendJson(res, publicState())
   }))
 
+  routeDisposers.push(registerRoute('/fishchat/sessions', async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, { ok: false, message: 'method not allowed' }, 405)
+    sendJson(res, {
+      ok: true,
+      sessions: listAvailableSessions(),
+      boundSession: boundInfo(),
+      sessionId: current.sessionId,
+    })
+  }))
+
   routeDisposers.push(registerRoute('/fishchat/qr.svg', async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, { ok: false, message: 'method not allowed' }, 405)
     const uri = buildPairUri()
@@ -1714,6 +1975,11 @@ export function apply(ctx, config = {}) {
       const value = cleanText(body.pairAddress, '')
       if (value) overrides.pairAddress = value
       else delete overrides.pairAddress
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'diaryDir')) {
+      const value = cleanText(body.diaryDir, '')
+      if (value) overrides.diaryDir = value
+      else delete overrides.diaryDir
     }
 
     state.overrides = overrides

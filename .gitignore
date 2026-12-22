@@ -1,4 +1,4 @@
-# 构建产物 / 本地缓存
+﻿# 鏋勫缓浜х墿 / 鏈湴缂撳瓨
 android/.gradle/
 android/.gradle-user/
 android/.android-user/
@@ -10,7 +10,7 @@ android/local.properties
 android/build-output.log
 android/*.iml
 
-# 依赖与本地状态
+# 渚濊禆涓庢湰鍦扮姸鎬?
 node_modules/
 **/node_modules/
 **/state.json
@@ -20,9 +20,14 @@ node_modules/
 **/*.keystore
 **/debug.keystore
 
-# 系统文件
+# 绯荤粺鏂囦欢
 .DS_Store
 Thumbs.db
 
-# 编辑器
+# 缂栬緫鍣?
 .vscode/
+
+# 发布产物由 GitHub Releases 托管，不进仓库
+*.apk
+
+/output-metadata.json

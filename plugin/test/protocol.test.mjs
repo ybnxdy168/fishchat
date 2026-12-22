@@ -805,7 +805,7 @@ async function startImageServer(t) {
   return port
 }
 
-test('assistant markdown image links become image messages', async (t) => {
+test('assistant markdown image links become separate text and image messages', async (t) => {
   const port = await freePort()
   const imagePort = await startImageServer(t)
   const host = new FakeHost({ port, token: 'tok-markdown', autoReply: false })
@@ -817,15 +817,57 @@ test('assistant markdown image links become image messages', async (t) => {
   const phone = await TestClient.open(port)
   await authenticate(phone, 'tok-markdown', { clientId: 'markdown-phone' })
   host.say('session-markdown', `看看这个：\n\n![猫咪探头](http://127.0.0.1:${imagePort}/sticker.png)`)
-  const message = await phone.next((m) => m.type === 'message' && m.role === 'assistant' && m.kind === 'image')
-  assert.equal(message.mediaType, 'image/png')
-  assert.equal(message.text, '猫咪探头')
-  assert.equal(message.caption, '看看这个：')
-  assert.equal(message.data, ONE_PIXEL_PNG.toString('base64'))
+  const textMessage = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  const imageMessage = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  assert.equal(textMessage.text, '看看这个：')
+  assert.equal(textMessage.kind, undefined)
+  assert.equal(imageMessage.kind, 'image')
+  assert.equal(imageMessage.mediaType, 'image/png')
+  assert.equal(imageMessage.text, '猫咪探头')
+  assert.equal(imageMessage.caption, undefined)
+  assert.equal(imageMessage.data, ONE_PIXEL_PNG.toString('base64'))
+  assert.equal(textMessage.seq + 1, imageMessage.seq)
   phone.close()
 })
 
-test('old history markdown image messages are migrated and refreshed on sync', async (t) => {
+test('assistant text and multiple images are split, image-only messages stay image-only', async (t) => {
+  const port = await freePort()
+  const imagePort = await startImageServer(t)
+  const host = new FakeHost({ port, token: 'tok-split', autoReply: false })
+  host.addAgent('session-split')
+  host.start()
+  t.after(() => host.dispose())
+  await waitForHealth(port)
+
+  const phone = await TestClient.open(port)
+  await authenticate(phone, 'tok-split', { clientId: 'split-phone' })
+  host.say('session-split', `前面说一句：\n\n![图一](http://127.0.0.1:${imagePort}/a.png)\n![图二](http://127.0.0.1:${imagePort}/b.png)`)
+  const text = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  const image1 = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  const image2 = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  assert.equal(text.text, '前面说一句：')
+  assert.equal(text.kind, undefined)
+  assert.equal(image1.kind, 'image')
+  assert.equal(image2.kind, 'image')
+  assert.equal(image1.text, '图一')
+  assert.equal(image2.text, '图二')
+  assert.equal(image1.caption, undefined)
+  assert.equal(image2.caption, undefined)
+  assert.deepEqual([text.seq, image1.seq, image2.seq], [1, 2, 3])
+
+  host.say('session-split', `![只有图](http://127.0.0.1:${imagePort}/c.png)`)
+  const onlyImage = await phone.next((m) => m.type === 'message' && m.role === 'assistant')
+  assert.equal(onlyImage.kind, 'image')
+  assert.equal(onlyImage.text, '只有图')
+  assert.equal(onlyImage.caption, undefined)
+  assert.equal(onlyImage.seq, 4)
+  await new Promise((r) => setTimeout(r, 120))
+  const assistantMessages = phone.all.filter((m) => m.type === 'message' && m.role === 'assistant')
+  assert.equal(assistantMessages.length, 4)
+  phone.close()
+})
+
+test('old history markdown image messages are migrated into text plus image', async (t) => {
   const port = await freePort()
   const imagePort = await startImageServer(t)
   const dataDir = mkdtempSync(join(tmpdir(), 'fishchat-migrate-'))
@@ -847,11 +889,49 @@ test('old history markdown image messages are migrated and refreshed on sync', a
   const phone = await TestClient.open(port)
   await authenticate(phone, 'tok-migrate', { clientId: 'migrate-phone' })
   phone.send({ type: 'sync', after: 1 })
-  const migrated = await phone.next((m) => m.type === 'message' && m.seq === 1 && m.kind === 'image')
-  assert.equal(migrated.mediaType, 'image/png')
-  assert.equal(migrated.text, '猫咪探头')
-  assert.equal(migrated.caption, '发啦 🐟 看看能不能显示出来：')
-  assert.equal(migrated.data, ONE_PIXEL_PNG.toString('base64'))
+  const migratedImage = await phone.next((m) => m.type === 'message' && m.seq === 2 && m.kind === 'image')
+  const migratedText = await phone.next((m) => m.type === 'message' && m.seq === 1 && m.role === 'assistant' && m.migrated === true)
+  assert.equal(migratedImage.mediaType, 'image/png')
+  assert.equal(migratedImage.text, '猫咪探头')
+  assert.equal(migratedImage.caption, undefined)
+  assert.equal(migratedImage.data, ONE_PIXEL_PNG.toString('base64'))
+  assert.equal(migratedText.text, '发啦 🐟 看看能不能显示出来：')
+  assert.equal(migratedText.kind, undefined)
+  phone.close()
+})
+
+test('legacy image messages with caption still load from history', async (t) => {
+  const port = await freePort()
+  const dataDir = mkdtempSync(join(tmpdir(), 'fishchat-legacy-'))
+  const png = ONE_PIXEL_PNG.toString('base64')
+  writeFileSync(join(dataDir, 'messages.jsonl'), JSON.stringify({
+    seq: 1,
+    role: 'assistant',
+    text: '旧图片',
+    kind: 'image',
+    mediaType: 'image/png',
+    name: 'old.png',
+    caption: '旧的说明文字',
+    data: png,
+    ts: Date.now(),
+  }) + '\n')
+  const host = new FakeHost({ port, token: 'tok-legacy', autoReply: false, dataDir })
+  host.addAgent('session-legacy')
+  host.start()
+  t.after(() => {
+    host.dispose()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  await waitForHealth(port)
+
+  const phone = await TestClient.open(port)
+  await authenticate(phone, 'tok-legacy', { clientId: 'legacy-phone' })
+  phone.send({ type: 'sync', after: 0 })
+  const loaded = await phone.next((m) => m.type === 'message' && m.seq === 1)
+  assert.equal(loaded.kind, 'image')
+  assert.equal(loaded.text, '旧图片')
+  assert.equal(loaded.caption, '旧的说明文字')
+  assert.equal(loaded.data, png)
   phone.close()
 })
 
@@ -903,6 +983,15 @@ test('settings routes expose state, restart on port change and reset token', asy
   assert.equal(state.body.boundSession.mode, 'auto')
   assert.ok(Array.isArray(state.body.addresses))
   assert.ok(state.body.addresses.includes(`ws://127.0.0.1:${port}`))
+
+  const sessions = await host.callRoute('/fishchat/sessions')
+  assert.equal(sessions.status, 200)
+  assert.equal(sessions.body.ok, true)
+  const listed = sessions.body.sessions.find((item) => item.id === 'session-s')
+  assert.ok(listed, 'live agent session should be listed')
+  assert.equal(listed.title, '测试会话')
+  assert.equal(listed.alive, true)
+  assert.equal(sessions.body.sessionId, '')
 
   const phone = await TestClient.open(port)
   await authenticate(phone, 'tok-settings', { clientId: 'settings-phone' })
