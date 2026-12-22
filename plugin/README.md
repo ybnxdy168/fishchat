@@ -33,7 +33,7 @@
     - id: fishchat
       name: '@local/fishchat'
       config:
-        name: 我的电脑
+        name: 小肥鱼
         host: 127.0.0.1
         port: 8765
         maxHistory: 500

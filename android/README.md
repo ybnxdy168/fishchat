@@ -52,4 +52,4 @@ $env:GRADLE_USER_HOME="$PWD\.gradle-user"
 
 在 DSH 的「设置 → FishChat」里查看配对地址和 token。地址可以填 `100.x.x.x:8765`、`ws://...` 或 `wss://...`，App 会自动补 `ws://` 和结尾的 `/`。如果电脑端开启了 TLS 自签证书，地址用 `wss://` 并在联系人里勾选「允许自签证书」。
 
-协议细节见仓库根目录的../docs/使用说明.md` 和 `../plugin/README.md。
+协议细节见仓库根目录的《FishChat-使用说明.md》和 `plugins/fishchat/README.md`。

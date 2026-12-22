@@ -567,7 +567,7 @@ private fun EmptyContacts(modifier: Modifier = Modifier) {
             Text("还没有电脑", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "点右下角的 +，填上电脑的地址和配对 token。\n电脑开着 DSH，手机就能连上你的对话。",
+                "点右下角的 +，填上电脑的地址和配对 token。\n电脑开着 DSH，手机就能找到小肥鱼。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -729,7 +729,7 @@ private fun ContactEditorDialog(
     onDismiss: () -> Unit,
     onSave: (Contact) -> Unit,
 ) {
-    var name by rememberSaveable { mutableStateOf(existing?.name ?: "我的电脑") }
+    var name by rememberSaveable { mutableStateOf(existing?.name ?: "小肥鱼") }
     var address by rememberSaveable { mutableStateOf(existing?.address ?: "") }
     var token by rememberSaveable { mutableStateOf(existing?.token ?: "") }
     var allowSelfSigned by rememberSaveable { mutableStateOf(existing?.allowSelfSigned ?: false) }
@@ -751,7 +751,7 @@ private fun ContactEditorDialog(
                         error = null
                     },
                     label = { Text("名称") },
-                    placeholder = { Text("电脑 A / 电脑 B") },
+                    placeholder = { Text("小肥鱼 / 大肥鱼") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

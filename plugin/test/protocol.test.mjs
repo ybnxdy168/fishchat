@@ -41,7 +41,7 @@ async function waitForHealth(port, timeout = 4000) {
 class FakeHost {
   constructor(options = {}) {
     this.options = options
-    this.name = options.name || '电脑A'
+    this.name = options.name || '小肥鱼'
     this.token = options.token
     this.port = options.port
     this.dataDir = options.dataDir || mkdtempSync(join(tmpdir(), 'fishchat-test-'))
@@ -359,7 +359,7 @@ async function sendAndExpect(client, id, text) {
 
 test('auth, send, short replies, sync and desktop mirroring', async (t) => {
   const port = await freePort()
-  const host = new FakeHost({ port, token: 'tok-alpha', name: '电脑A', replyDelays: [20, 15] })
+  const host = new FakeHost({ port, token: 'tok-alpha', name: '小肥鱼', replyDelays: [20, 15] })
   host.addAgent('session-a')
   host.start()
   t.after(() => host.dispose())
@@ -380,10 +380,10 @@ test('auth, send, short replies, sync and desktop mirroring', async (t) => {
 
   const client = await TestClient.open(port)
   const authOk = await authenticate(client, 'tok-alpha', { clientId: 'app-one' })
-  assert.equal(authOk.name, '电脑A')
+  assert.equal(authOk.name, '小肥鱼')
   assert.equal(authOk.protocol, 1)
   const status = await client.next((m) => m.type === 'status')
-  assert.equal(status.name, '电脑A')
+  assert.equal(status.name, '小肥鱼')
   assert.equal(status.online, 1)
   assert.equal(status.generating, false)
 
@@ -518,7 +518,7 @@ test('reconnect catches up messages produced while offline', async (t) => {
 test('history and generated token survive a plugin restart', async (t) => {
   const port = await freePort()
   const dataDir = mkdtempSync(join(tmpdir(), 'fishchat-persist-'))
-  const first = new FakeHost({ port, name: '电脑A', dataDir, autoReply: true, replyDelays: [10, 10] })
+  const first = new FakeHost({ port, name: '小肥鱼', dataDir, autoReply: true, replyDelays: [10, 10] })
   first.addAgent('session-p')
   first.start()
   await waitForHealth(port)
@@ -533,7 +533,7 @@ test('history and generated token survive a plugin restart', async (t) => {
   first.dispose()
   await new Promise((r) => setTimeout(r, 150))
 
-  const second = new FakeHost({ port, name: '电脑A', dataDir })
+  const second = new FakeHost({ port, name: '小肥鱼', dataDir })
   second.addAgent('session-p')
   second.start()
   t.after(() => second.dispose())
@@ -558,8 +558,8 @@ test('history and generated token survive a plugin restart', async (t) => {
 test('two plugin instances stay isolated and follow the active session', async (t) => {
   const portA = await freePort()
   const portB = await freePort()
-  const hostA = new FakeHost({ port: portA, name: '电脑A', token: 'tok-a' })
-  const hostB = new FakeHost({ port: portB, name: '电脑B', token: 'tok-b' })
+  const hostA = new FakeHost({ port: portA, name: '小肥鱼', token: 'tok-a' })
+  const hostB = new FakeHost({ port: portB, name: '大肥鱼', token: 'tok-b' })
   hostA.addAgent('session-a1')
   hostB.addAgent('session-b1')
   hostA.start()
@@ -572,19 +572,19 @@ test('two plugin instances stay isolated and follow the active session', async (
   const b = await TestClient.open(portB)
   const authA = await authenticate(a, 'tok-a', { clientId: 'a-phone' })
   const authB = await authenticate(b, 'tok-b', { clientId: 'b-phone' })
-  assert.equal(authA.name, '电脑A')
-  assert.equal(authB.name, '电脑B')
+  assert.equal(authA.name, '小肥鱼')
+  assert.equal(authB.name, '大肥鱼')
 
-  await sendAndExpect(a, 'a1', '找电脑A')
-  await sendAndExpect(b, 'b1', '找电脑B')
+  await sendAndExpect(a, 'a1', '找小肥鱼')
+  await sendAndExpect(b, 'b1', '找大肥鱼')
   const replyA = await a.next((m) => m.type === 'message' && m.role === 'assistant')
   const replyB = await b.next((m) => m.type === 'message' && m.role === 'assistant')
-  assert.equal(replyA.text, '收到：找电脑A')
-  assert.equal(replyB.text, '收到：找电脑B')
+  assert.equal(replyA.text, '收到：找小肥鱼')
+  assert.equal(replyB.text, '收到：找大肥鱼')
   assert.equal(hostA.followups.length, 1)
   assert.equal(hostB.followups.length, 1)
-  assert.equal(hostA.followups[0].message.content[0].text, '找电脑A')
-  assert.equal(hostB.followups[0].message.content[0].text, '找电脑B')
+  assert.equal(hostA.followups[0].message.content[0].text, '找小肥鱼')
+  assert.equal(hostB.followups[0].message.content[0].text, '找大肥鱼')
   assert.equal(hostA.agents.has('session-b1'), false)
 
   // A token for the other computer must not work here.
@@ -663,7 +663,7 @@ test('TLS mode serves wss with a generated self-signed certificate', async (t) =
 
   const phone = await TestClient.open(port, { url: `wss://127.0.0.1:${port}/`, rejectUnauthorized: false })
   const auth = await authenticate(phone, 'tok-tls', { clientId: 'tls-phone' })
-  assert.equal(auth.name, '电脑A')
+  assert.equal(auth.name, '小肥鱼')
   await sendAndExpect(phone, 'tls-1', 'TLS 在吗')
   const replies = []
   replies.push(await phone.next((m) => m.type === 'message' && m.role === 'assistant'))
@@ -886,7 +886,7 @@ test('rapid short messages are all forwarded in order', async (t) => {
 test('settings routes expose state, restart on port change and reset token', async (t) => {
   const port = await freePort()
   const nextPort = await freePort()
-  const host = new FakeHost({ port, token: 'tok-settings', name: '电脑A' })
+  const host = new FakeHost({ port, token: 'tok-settings', name: '小肥鱼' })
   host.addAgent('session-s')
   host.start()
   t.after(() => host.dispose())
@@ -909,11 +909,11 @@ test('settings routes expose state, restart on port change and reset token', asy
 
   const saved = await host.callRoute('/fishchat/config', {
     method: 'POST',
-    body: { name: '电脑A改', host: '127.0.0.1', port: nextPort, sessionId: '', maxHistory: 50 },
+    body: { name: '小肥鱼改', host: '127.0.0.1', port: nextPort, sessionId: '', maxHistory: 50 },
   })
   assert.equal(saved.status, 200)
   assert.equal(saved.body.ok, true)
-  assert.equal(saved.body.name, '电脑A改')
+  assert.equal(saved.body.name, '小肥鱼改')
   assert.equal(saved.body.port, nextPort)
   assert.equal(saved.body.maxHistory, 50)
   // Restart closes the old listener and phone socket.
@@ -926,7 +926,7 @@ test('settings routes expose state, restart on port change and reset token', asy
 
   const afterRestart = await TestClient.open(nextPort)
   const authAfter = await authenticate(afterRestart, 'tok-settings', { clientId: 'settings-phone' })
-  assert.equal(authAfter.name, '电脑A改')
+  assert.equal(authAfter.name, '小肥鱼改')
 
   const reset = await host.callRoute('/fishchat/reset-token', { method: 'POST' })
   assert.equal(reset.status, 200)

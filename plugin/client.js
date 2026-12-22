@@ -329,7 +329,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fishchat-form' },
             h('div', { className: 'fishchat-field' },
               h('label', { htmlFor: 'fishchat-name' }, '名字（显示在手机上）'),
-              h('input', { id: 'fishchat-name', className: 'fishchat-input', value: form.name, maxLength: 40, onChange: updateField('name'), placeholder: '电脑A' })
+              h('input', { id: 'fishchat-name', className: 'fishchat-input', value: form.name, maxLength: 40, onChange: updateField('name'), placeholder: '小肥鱼' })
             ),
             h('div', { className: 'fishchat-field' },
               h('label', { htmlFor: 'fishchat-host' }, '监听地址'),

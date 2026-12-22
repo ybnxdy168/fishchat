@@ -20,7 +20,7 @@ export const PROTOCOL = 1
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
-const DEFAULT_NAME = '我的电脑'
+const DEFAULT_NAME = '小肥鱼'
 const DEFAULT_HOST = '127.0.0.1'
 const DEFAULT_PORT = 8765
 const MAX_TEXT = 8000
