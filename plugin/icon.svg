@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="FishChat">
+  <defs>
+    <linearGradient id="fishchat-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f8cff"/>
+      <stop offset="1" stop-color="#1f5fd6"/>
+    </linearGradient>
+    <linearGradient id="fishchat-fish" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d8e9ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#fishchat-bg)"/>
+  <path d="M13 25c0-4.4 3.6-8 8-8h20c4.4 0 8 3.6 8 8v8c0 4.4-3.6 8-8 8H31l-8 7v-7h-2c-4.4 0-8-3.6-8-8v-8z" fill="url(#fishchat-fish)"/>
+  <path d="M40 18c6.2 4.2 6.2 16.8 0 21 5.8.2 10.7-4.3 10.7-10.5S45.8 17.8 40 18z" fill="#bcd7ff"/>
+  <circle cx="23" cy="29" r="2.2" fill="#1b4fa9"/>
+  <path d="M29 33c2.6 2.4 5.4 2.4 8 0" fill="none" stroke="#1b4fa9" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="38" cy="39" r="2" fill="#7fe0c0"/>
+</svg>

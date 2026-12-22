@@ -1,0 +1,28 @@
+# 构建产物 / 本地缓存
+android/.gradle/
+android/.gradle-user/
+android/.android-user/
+android/.kotlin/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/build-output.log
+android/*.iml
+
+# 依赖与本地状态
+node_modules/
+**/node_modules/
+**/state.json
+**/*.pem
+**/*.key
+**/*.jks
+**/*.keystore
+**/debug.keystore
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "FishChat",
+    "description": "A QQ-free private chat channel. A DSH-hosted WebSocket server pairs with a phone app using an address and token, bridging messages to the current session."
+  }
+}
