@@ -1,8 +1,27 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+
+// 签名信息不写进仓库：从环境变量或 android/local.properties 读取
+// （local.properties 已被 .gitignore 忽略，不会提交）
+val localSigningProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signingValue(propName: String, envName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: localSigningProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+val fishchatStoreFilePath = signingValue("fishchat.storeFile", "FISHCHAT_STORE_FILE") ?: "fishchat-signing.jks"
+val fishchatStorePwd = signingValue("fishchat.storePassword", "FISHCHAT_STORE_PASSWORD")
+val fishchatKeyAlias = signingValue("fishchat.keyAlias", "FISHCHAT_KEY_ALIAS") ?: "fishchat"
+val fishchatKeyPwd = signingValue("fishchat.keyPassword", "FISHCHAT_KEY_PASSWORD")
 
 android {
     namespace = "com.fishchat.app"
@@ -19,10 +38,10 @@ android {
 
     signingConfigs {
         create("fishchat") {
-            storeFile = rootProject.file("fishchat-signing.jks")
-            storePassword = "fishchat123456"
-            keyAlias = "fishchat"
-            keyPassword = "fishchat123456"
+            storeFile = rootProject.file(fishchatStoreFilePath)
+            storePassword = fishchatStorePwd
+            keyAlias = fishchatKeyAlias
+            keyPassword = fishchatKeyPwd
         }
     }
 

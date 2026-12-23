@@ -1,0 +1,6 @@
+﻿# 签名配置示例：复制到 android/local.properties 并填好（该文件已被 .gitignore 忽略）
+# 也可以用环境变量：FISHCHAT_STORE_PASSWORD / FISHCHAT_KEY_PASSWORD / FISHCHAT_KEY_ALIAS / FISHCHAT_STORE_FILE
+fishchat.storeFile=fishchat-signing.jks
+fishchat.storePassword=
+fishchat.keyAlias=fishchat
+fishchat.keyPassword=
