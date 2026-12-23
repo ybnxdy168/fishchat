@@ -53,3 +53,17 @@ $env:GRADLE_USER_HOME="$PWD\.gradle-user"
 在 DSH 的「设置 → FishChat」里查看配对地址和 token。地址可以填 `100.x.x.x:8765`、`ws://...` 或 `wss://...`，App 会自动补 `ws://` 和结尾的 `/`。如果电脑端开启了 TLS 自签证书，地址用 `wss://` 并在联系人里勾选「允许自签证书」。
 
 协议细节见仓库根目录的《FishChat-使用说明.md》和 `plugins/fishchat/README.md`。
+
+## 签名
+
+签名密码**不写进仓库**。`android/app/build.gradle.kts` 从环境变量或 `android/local.properties`（已被 `.gitignore` 忽略）读取：
+
+| 配置 | 环境变量 | local.properties |
+| --- | --- | --- |
+| 签名文件 | `FISHCHAT_STORE_FILE` | `fishchat.storeFile` |
+| 签名库密码 | `FISHCHAT_STORE_PASSWORD` | `fishchat.storePassword` |
+| 别名 | `FISHCHAT_KEY_ALIAS` | `fishchat.keyAlias` |
+| 密钥密码 | `FISHCHAT_KEY_PASSWORD` | `fishchat.keyPassword` |
+
+示例见 `android/local.properties.example`。`fishchat-signing.jks` 绝不能进 Git、不能外传。
+换密钥会改变签名，已安装的旧版无法覆盖升级；要保证后续版本签名一致，必须一直用同一个 jks 和密码。
