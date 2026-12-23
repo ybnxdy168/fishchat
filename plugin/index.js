@@ -2101,19 +2101,35 @@ export function apply(ctx, config = {}) {
   }
 
   function registerRoute(path, handler) {
-    try {
-      const webServer = ctx.get ? ctx.get('webServer') : undefined
-      if (!webServer || typeof webServer.register !== 'function') return () => {}
-      const dispose = webServer.register({
-        kind: 'exact',
-        path,
-        handler: gate(handler),
-      })
-      return typeof dispose === 'function' ? dispose : () => {}
-    } catch (error) {
-      log(`注册设置接口 ${path} 失败：${error?.message || error}`)
+    const doRegister = (webCtx) => {
+      try {
+        const webServer = webCtx && webCtx.get ? webCtx.get('webServer') : undefined
+        if (!webServer || typeof webServer.register !== 'function') return () => {}
+        const dispose = webServer.register({
+          kind: 'exact',
+          path,
+          handler: gate(handler),
+        })
+        return typeof dispose === 'function' ? dispose : () => {}
+      } catch (error) {
+        log(`注册设置接口 ${path} 失败：${error?.message || error}`)
+        return () => {}
+      }
+    }
+    const direct = ctx.get ? ctx.get('webServer') : undefined
+    if (direct && typeof direct.register === 'function') return doRegister(ctx)
+    if (typeof ctx.inject === 'function') {
+      try {
+        ctx.inject(['webServer'], (webCtx) => {
+          const dispose = doRegister(webCtx)
+          if (typeof dispose === 'function') routeDisposers.push(dispose)
+        })
+      } catch (error) {
+        log(`等待 webServer 服务失败：${error?.message || error}`)
+      }
       return () => {}
     }
+    return () => {}
   }
 
   const routeDisposers = []
