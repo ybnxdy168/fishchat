@@ -66,26 +66,41 @@ fun sortMessages(list: List<ChatMessage>): List<ChatMessage> =
  * long-lived chat cannot turn SharedPreferences and memory into a photo store.
  */
 fun pruneImageData(list: List<ChatMessage>, keep: Int = MAX_IMAGES_WITH_DATA): List<ChatMessage> {
-    var remaining = keep
+    var remainingImages = keep
+    var remainingFiles = MAX_FILES_WITH_DATA
     val out = list.toMutableList()
     for (i in out.indices.reversed()) {
         val message = out[i]
-        if (message.kind != "image" || message.imageBase64 == null) continue
+        if (message.imageBase64 == null) continue
+        if (message.kind != "image" && message.kind != "file") continue
         val pending = message.seq == null && message.status != MessageStatus.SENT
         if (pending) continue
-        if (remaining > 0) {
-            remaining -= 1
-            continue
+        if (message.kind == "image") {
+            if (remainingImages > 0) {
+                remainingImages -= 1
+                continue
+            }
+            out[i] = message.copy(
+                imageBase64 = null,
+                text = message.text.ifBlank { "[图片]" },
+            )
+        } else {
+            if (remainingFiles > 0) {
+                remainingFiles -= 1
+                continue
+            }
+            out[i] = message.copy(
+                imageBase64 = null,
+                text = message.text.ifBlank { "[文件] ${message.fileName ?: ""}".trim() },
+            )
         }
-        out[i] = message.copy(
-            imageBase64 = null,
-            text = message.text.ifBlank { "[图片]" },
-        )
     }
     return out
 }
 
 const val MAX_IMAGES_WITH_DATA = 20
 const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
+const val MAX_FILES_WITH_DATA = 10
+const val MAX_FILE_BYTES = 5 * 1024 * 1024
 /** The computer side keeps caption text at 500 chars; never send more than it keeps. */
 const val MAX_CAPTION_CHARS = 500

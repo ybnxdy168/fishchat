@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url)
 const qrcode = require('./vendor/qrcode.cjs')
 
 export const name = 'fishchat'
-export const version = '1.1.0'
+export const version = '1.2.0'
 export const PROTOCOL = 1
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
@@ -26,7 +26,33 @@ const DEFAULT_PORT = 8765
 const MAX_TEXT = 8000
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 const MAX_IMAGE_MESSAGES_WITH_DATA = 20
+const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_FILE_MESSAGES_WITH_DATA = 10
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const FILE_MIME_BY_EXT = {
+  md: 'text/markdown',
+  txt: 'text/plain',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  csv: 'text/csv',
+  json: 'application/json',
+  zip: 'application/zip',
+}
+
+function mimeForFileName(name) {
+  const ext = String(name || '').split('.').pop().toLowerCase()
+  return FILE_MIME_BY_EXT[ext] || 'application/octet-stream'
+}
+
+function safeFileName(value, fallback = 'fishchat-file') {
+  const text = String(value == null ? '' : value).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim()
+  return text.slice(0, 120) || fallback
+}
 const AUTH_TIMEOUT_MS = 10_000
 const HEARTBEAT_MS = 30_000
 
@@ -256,6 +282,7 @@ export function apply(ctx, config = {}) {
   const dataDir = resolve(expandHome(cleanText(rawConfig.dataDir, join(DSH_HOME, 'fishchat'))))
   const statePath = join(dataDir, 'state.json')
   const messagePath = join(dataDir, 'messages.jsonl')
+  const filesDir = join(dataDir, 'files')
   const tlsCertPath = join(dataDir, 'tls-cert.pem')
   const tlsKeyPath = join(dataDir, 'tls-key.pem')
 
@@ -501,21 +528,25 @@ export function apply(ctx, config = {}) {
       for (const line of lines.slice(-Math.max(current.maxHistory * 4, 1000))) {
         try {
           const m = JSON.parse(line)
-          if (m && Number.isFinite(Number(m.seq)) && (m.role === 'user' || m.role === 'assistant') && (typeof m.text === 'string' || m.kind === 'image')) {
-            const imageKind = m.kind === 'image'
-            const mediaType = imageKind && ALLOWED_IMAGE_TYPES.has(String(m.mediaType || '')) ? String(m.mediaType) : ''
+          if (m && Number.isFinite(Number(m.seq)) && (m.role === 'user' || m.role === 'assistant') && (typeof m.text === 'string' || m.kind === 'image' || m.kind === 'file')) {
+            const mediaKind = m.kind === 'image' ? 'image' : (m.kind === 'file' ? 'file' : '')
+            const mediaType = mediaKind === 'image'
+              ? (ALLOWED_IMAGE_TYPES.has(String(m.mediaType || '')) ? String(m.mediaType) : '')
+              : (mediaKind === 'file' && m.mediaType ? String(m.mediaType).slice(0, 120) : '')
             parsed.push({
               seq: Math.trunc(Number(m.seq)),
               role: m.role,
-              text: typeof m.text === 'string' ? m.text : (imageKind ? '[图片]' : ''),
+              text: typeof m.text === 'string'
+                ? m.text
+                : (mediaKind === 'image' ? '[图片]' : (typeof m.name === 'string' && m.name ? m.name : '[文件]')),
               ts: Number.isFinite(Number(m.ts)) ? Number(m.ts) : Date.now(),
               ...(typeof m.clientId === 'string' && m.clientId ? { clientId: m.clientId } : {}),
               ...(typeof m.clientMsgId === 'string' && m.clientMsgId ? { clientMsgId: m.clientMsgId } : {}),
-              ...(imageKind ? { kind: 'image' } : {}),
+              ...(mediaKind ? { kind: mediaKind } : {}),
               ...(mediaType ? { mediaType } : {}),
-              ...(imageKind && typeof m.name === 'string' && m.name ? { name: m.name.slice(0, 120) } : {}),
-              ...(imageKind && typeof m.caption === 'string' && m.caption ? { caption: m.caption.slice(0, 2000) } : {}),
-              ...(imageKind && typeof m.data === 'string' && m.data ? { data: m.data } : {}),
+              ...(mediaKind && typeof m.name === 'string' && m.name ? { name: m.name.slice(0, 120) } : {}),
+              ...(mediaKind && typeof m.caption === 'string' && m.caption ? { caption: m.caption.slice(0, 2000) } : {}),
+              ...(mediaKind && typeof m.data === 'string' && m.data ? { data: m.data } : {}),
               ...(m.migrated === true ? { migrated: true } : {}),
             })
           }
@@ -558,7 +589,7 @@ export function apply(ctx, config = {}) {
       ts: Date.now(),
       ...(extra.clientId ? { clientId: extra.clientId } : {}),
       ...(extra.clientMsgId ? { clientMsgId: extra.clientMsgId } : {}),
-      ...(extra.kind === 'image' ? { kind: 'image' } : {}),
+      ...(extra.kind === 'image' || extra.kind === 'file' ? { kind: extra.kind } : {}),
       ...(extra.mediaType ? { mediaType: extra.mediaType } : {}),
       ...(extra.name ? { name: String(extra.name).slice(0, 120) } : {}),
       ...(extra.caption ? { caption: String(extra.caption).slice(0, 2000) } : {}),
@@ -575,26 +606,102 @@ export function apply(ctx, config = {}) {
       log(`写历史失败：${error?.message || error}`)
     }
     rememberLastSeq()
-    if (msg.kind === 'image' && msg.data) pruneImageData()
+    if ((msg.kind === 'image' || msg.kind === 'file') && msg.data) pruneImageData()
     if (diskLines > Math.max(current.maxHistory * 3, 500)) compactMessages()
     return msg
   }
 
   function pruneImageData() {
-    let kept = 0
+    let keptImages = 0
+    let keptFiles = 0
     let changed = false
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]
-      if (m.kind !== 'image' || typeof m.data !== 'string' || !m.data) continue
-      kept += 1
-      if (kept <= MAX_IMAGE_MESSAGES_WITH_DATA) continue
+      if ((m.kind !== 'image' && m.kind !== 'file') || typeof m.data !== 'string' || !m.data) continue
+      if (m.kind === 'image') {
+        keptImages += 1
+        if (keptImages <= MAX_IMAGE_MESSAGES_WITH_DATA) continue
+      } else {
+        keptFiles += 1
+        if (keptFiles <= MAX_FILE_MESSAGES_WITH_DATA) continue
+      }
       const trimmed = { ...m }
       delete trimmed.data
-      if (!trimmed.text) trimmed.text = '[图片]'
+      if (!trimmed.text) trimmed.text = m.kind === 'image' ? '[图片]' : `[文件] ${m.name || ''}`.trim()
       messages[i] = trimmed
       changed = true
     }
     if (changed) compactMessages()
+  }
+
+  /**
+   * Assistant text may link to a local file (for example a generated report):
+   * `[报告.docx](D:\...)`. Such links become real file messages on the phone;
+   * everything else stays plain text.
+   */
+  async function emitAssistantText(source) {
+    const linkPattern = /\[([^\]\n]*)\]\(([^)\n]+)\)/g
+    let cursor = 0
+    let emitted = false
+    const flush = (text) => {
+      const cleaned = text.trim()
+      if (!cleaned) return
+      emitted = true
+      const stored = appendMessage('assistant', cleaned)
+      broadcast({ type: 'message', ...stored })
+    }
+    for (const match of source.matchAll(linkPattern)) {
+      const target = String(match[2] || '').trim().replace(/^<|>$/g, '')
+      let path = null
+      if (target.startsWith('file://')) {
+        try { path = fileURLToPath(target) } catch { path = null }
+      } else if (/^[A-Za-z]:[\\/]/.test(target) || target.startsWith('\\\\')) {
+        path = target
+      }
+      let size = 0
+      if (path) {
+        try {
+          const stat = statSync(path)
+          if (stat.isFile() && stat.size > 0 && stat.size <= MAX_FILE_BYTES) size = stat.size
+          else path = null
+        } catch {
+          path = null
+        }
+      }
+      if (!path) continue
+      const start = match.index ?? 0
+      flush(source.slice(cursor, start))
+      const label = cleanText(match[1], '')
+      const name = safeFileName(basename(path))
+      let data
+      try {
+        data = readFileSync(path).toString('base64')
+      } catch {
+        // Unreadable: keep the original markdown link as text.
+        flush(source.slice(start, start + match[0].length))
+        cursor = start + match[0].length
+        continue
+      }
+      const stored = appendMessage('assistant', label || name, {
+        kind: 'file',
+        mediaType: mimeForFileName(name),
+        name,
+        data,
+      })
+      broadcast({ type: 'message', ...stored })
+      emitted = true
+      log(`助手文件 → 手机：${name}（${size} 字节）`)
+      cursor = start + match[0].length
+    }
+    if (cursor === 0) {
+      const text = source.trim()
+      if (text) {
+        const stored = appendMessage('assistant', text)
+        broadcast({ type: 'message', ...stored })
+      }
+      return
+    }
+    flush(source.slice(cursor))
   }
 
   function queueAssistantBlock(text) {
@@ -608,8 +715,7 @@ export function apply(ctx, config = {}) {
     const parts = splitMarkdownImages(source)
     const imageParts = parts.filter((part) => part.type === 'image')
     if (imageParts.length === 0) {
-      const stored = appendMessage('assistant', source)
-      broadcast({ type: 'message', ...stored })
+      await emitAssistantText(source)
       return
     }
     // 文图分离：图片之外的文字合成一条纯文本消息先发（去掉图片 Markdown，
@@ -620,8 +726,7 @@ export function apply(ctx, config = {}) {
       .join('')
       .trim()
     if (plainText) {
-      const stored = appendMessage('assistant', plainText)
-      broadcast({ type: 'message', ...stored })
+      await emitAssistantText(plainText)
     }
     for (const part of imageParts) {
       const image = await fetchImageForChat(part.url, part.alt)
@@ -1252,8 +1357,12 @@ export function apply(ctx, config = {}) {
       return
     }
 
-    if (type === 'send' || type === 'image') {
-      const run = sendQueue.then(() => (type === 'image' ? handleImage(ws, payload) : handleSend(ws, payload)))
+    if (type === 'send' || type === 'image' || type === 'file') {
+      const run = sendQueue.then(() => {
+        if (type === 'image') return handleImage(ws, payload)
+        if (type === 'file') return handleFile(ws, payload)
+        return handleSend(ws, payload)
+      })
       sendQueue = run.catch(() => {})
       await run
       return
@@ -1450,6 +1559,112 @@ export function apply(ctx, config = {}) {
     safeSend(ws, { type: 'ack', id: clientMsgId, seq: stored.seq, ts: stored.ts })
     setGenerating(true)
     log(`手机图片 → DSH：${bytes.length} 字节，${mediaType}`)
+  }
+
+  async function handleFile(ws, payload) {
+    const clientMsgId = cleanText(payload.id, '')
+    if (!clientMsgId) {
+      safeSend(ws, { type: 'error', message: 'file 缺少 id', code: 'missing_id' })
+      return
+    }
+    const data = typeof payload.data === 'string' ? payload.data : ''
+    if (!data) {
+      safeSend(ws, { type: 'error', message: 'file 缺少文件数据', code: 'missing_file', id: clientMsgId })
+      return
+    }
+    if (data.length > Math.ceil(MAX_FILE_BYTES * 4 / 3) + 64) {
+      safeSend(ws, { type: 'error', message: '文件太大（最多 5MB）', code: 'file_too_large', id: clientMsgId })
+      return
+    }
+    let bytes
+    try {
+      bytes = Buffer.from(data, 'base64')
+    } catch {
+      bytes = null
+    }
+    if (!bytes || bytes.length === 0) {
+      safeSend(ws, { type: 'error', message: '文件数据无效', code: 'bad_file', id: clientMsgId })
+      return
+    }
+    if (bytes.length > MAX_FILE_BYTES) {
+      safeSend(ws, { type: 'error', message: '文件太大（最多 5MB）', code: 'file_too_large', id: clientMsgId })
+      return
+    }
+
+    const duplicate = findExistingUserMessage(ws.clientId, clientMsgId)
+    if (duplicate) {
+      safeSend(ws, { type: 'ack', id: clientMsgId, seq: duplicate.seq, ts: duplicate.ts, duplicate: true })
+      return
+    }
+
+    let agent
+    try {
+      agent = await resolveTargetAgent()
+    } catch (error) {
+      log(`寻找当前会话失败：${error?.message || error}`)
+    }
+    if (!agent || typeof agent.followup !== 'function') {
+      safeSend(ws, {
+        type: 'error',
+        code: 'no_session',
+        id: clientMsgId,
+        message: current.sessionId
+          ? `找不到指定会话（${current.sessionId}），请先在 DSH 里把它打开`
+          : '当前没有打开的 DSH 会话，请先在电脑上打开一个会话',
+      })
+      return
+    }
+
+    const rawName = cleanText(payload.name, '')
+    const name = safeFileName(rawName)
+    const mediaType = cleanText(payload.mime || payload.mediaType, '').toLowerCase().slice(0, 120) || mimeForFileName(name)
+    const caption = cleanText(payload.text, '').slice(0, 500)
+    let savedPath
+    try {
+      mkdirSync(filesDir, { recursive: true })
+      const stamp = `${Date.now()}-${randomUUID().slice(0, 8)}`
+      savedPath = join(filesDir, `${stamp}-${name}`)
+      writeFileSync(savedPath, bytes)
+    } catch (error) {
+      log(`保存手机文件失败：${error?.message || error}`)
+      safeSend(ws, { type: 'error', code: 'file_save_failed', id: clientMsgId, message: `保存文件失败：${error?.message || error}` })
+      return
+    }
+
+    const sessionId = agentId(agent)
+    const dshMessageId = randomUUID()
+    remember(phoneMessageIds, dshMessageId)
+    const promptText = caption
+      ? `（手机发来文件：${name}，${bytes.length} 字节，附带文字：${caption}。已保存到：${savedPath}）`
+      : `（手机发来文件：${name}，${bytes.length} 字节。已保存到：${savedPath}）`
+    try {
+      await agent.followup({
+        id: dshMessageId,
+        role: 'user',
+        content: [{ type: 'text', text: promptText }],
+        source: { kind: 'fishchat' },
+      })
+    } catch (error) {
+      phoneMessageIds.delete(dshMessageId)
+      log(`转入 DSH 文件失败：${error?.message || error}`)
+      safeSend(ws, { type: 'error', code: 'forward_failed', id: clientMsgId, message: `转入会话失败：${error?.message || error}` })
+      return
+    }
+
+    setBound(sessionId, '手机文件')
+    const stored = appendMessage('user', name, {
+      clientId: ws.clientId,
+      clientMsgId,
+      kind: 'file',
+      mediaType,
+      name,
+      ...(caption ? { caption } : {}),
+      data,
+    })
+    broadcast({ type: 'message', ...stored })
+    safeSend(ws, { type: 'ack', id: clientMsgId, seq: stored.seq, ts: stored.ts })
+    setGenerating(true)
+    log(`手机文件 → DSH：${name}（${bytes.length} 字节）→ ${savedPath}`)
   }
 
   function handleSessionEvent(session, event) {

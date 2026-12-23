@@ -108,9 +108,15 @@ class Storage(context: Context) {
 
     private fun parseStoredMessage(obj: JSONObject, includeImageData: Boolean): ChatMessage? {
         val role = obj.optString("role", "").let { if (it == "user" || it == "assistant") it else "assistant" }
-        val kind = obj.optString("kind", "text").let { if (it == "image") "image" else "text" }
+        val kind = obj.optString("kind", "text").let {
+            when (it) {
+                "image" -> "image"
+                "file" -> "file"
+                else -> "text"
+            }
+        }
         val text = obj.optString("text", "")
-        if (kind != "image" && text.isEmpty()) return null
+        if (kind == "text" && text.isEmpty()) return null
         val seqRaw = obj.optLong("seq", -1L)
         val seq = if (seqRaw > 0) seqRaw else null
         val rawStatus = obj.optString("status", MessageStatus.SENT.name)

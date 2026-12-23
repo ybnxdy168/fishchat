@@ -240,6 +240,30 @@ class ChatSession(
         return usable.size
     }
 
+    /** Send one arbitrary file (md / doc / ppt / pdf ...) as a `file` message. */
+    @Synchronized
+    fun sendFile(bytes: ByteArray, mimeType: String?, fileName: String?, caption: String? = null): Boolean {
+        if (bytes.isEmpty() || bytes.size > MAX_FILE_BYTES) return false
+        val id = UUID.randomUUID().toString()
+        val message = ChatMessage(
+            id = id,
+            role = "user",
+            text = "",
+            ts = System.currentTimeMillis(),
+            seq = null,
+            clientMsgId = id,
+            clientId = clientId,
+            status = MessageStatus.SENDING,
+            kind = "file",
+            mediaType = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
+            fileName = fileName?.trim()?.take(120)?.takeIf { it.isNotEmpty() } ?: "file",
+            imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+            caption = cleanCaption(caption),
+        )
+        sendLocalMessageLocked(message)
+        return true
+    }
+
     private fun cleanCaption(raw: String?): String? =
         raw?.trim()?.take(MAX_CAPTION_CHARS)?.takeIf { it.isNotEmpty() }
 
@@ -291,15 +315,14 @@ class ChatSession(
     private fun payloadForMessage(message: ChatMessage): JSONObject? {
         val id = message.clientMsgId ?: message.id
         val obj = JSONObject().put("id", id)
-        return if (message.kind == "image") {
+        return if (message.kind == "image" || message.kind == "file") {
             val data = message.imageBase64 ?: return null
-            obj.put("type", "image")
-                .put("mime", message.mediaType ?: "image/jpeg")
+            obj.put("type", message.kind)
+                .put("mime", message.mediaType ?: if (message.kind == "image") "image/jpeg" else "application/octet-stream")
                 .put("name", message.fileName ?: "")
                 .put("data", data)
                 // The computer plugin reads the caption from payload.text
-                // (limit 500 chars) and keeps it as the stored message text;
-                // also send caption for protocol-compatible peers.
+                // (limit 500 chars); also send caption for protocol-compatible peers.
                 .put("text", message.caption ?: "")
                 .put("caption", message.caption ?: "")
         } else {
@@ -440,9 +463,15 @@ class ChatSession(
         if (seq <= 0) return
         val role = json.optString("role", "")
         if (role != "user" && role != "assistant") return
-        val kind = json.optString("kind", "text").let { if (it == "image") "image" else "text" }
+        val kind = json.optString("kind", "text").let {
+            when (it) {
+                "image" -> "image"
+                "file" -> "file"
+                else -> "text"
+            }
+        }
         val rawText = json.optString("text", "")
-        if (kind != "image" && rawText.isEmpty()) return
+        if (kind == "text" && rawText.isEmpty()) return
         val ts = json.optLong("ts", System.currentTimeMillis())
         val clientMsgId = json.optString("clientMsgId", "").ifBlank { null }
         val remoteClientId = json.optString("clientId", "").ifBlank { null }
@@ -450,7 +479,13 @@ class ChatSession(
         val fileName = json.optString("name", "").ifBlank { null }
         val imageData = json.optString("data", "").ifBlank { null }
         val caption = json.optString("caption", "").ifBlank { null }
-        val displayText = if (kind == "image" && rawText.isEmpty()) "[图片]" else rawText
+        val fallbackLabel = when (kind) {
+            "image" -> "[图片]"
+            "file" -> fileName ?: "[文件]"
+            else -> ""
+        }
+        val displayText = if (kind != "text" && rawText.isEmpty()) fallbackLabel else rawText
+        val hasMedia = kind == "image" || kind == "file"
 
         val current = _messages.value.toMutableList()
         var index = current.indexOfFirst { it.seq == seq }
@@ -469,10 +504,10 @@ class ChatSession(
                 clientId = remoteClientId ?: old.clientId,
                 status = MessageStatus.SENT,
                 kind = kind,
-                mediaType = if (kind == "image") mediaType ?: old.mediaType else null,
-                fileName = if (kind == "image") fileName ?: old.fileName else null,
-                imageBase64 = if (kind == "image") imageData ?: old.imageBase64 else null,
-                caption = if (kind == "image") caption ?: old.caption else null,
+                mediaType = if (hasMedia) mediaType ?: old.mediaType else null,
+                fileName = if (hasMedia) fileName ?: old.fileName else null,
+                imageBase64 = if (hasMedia) imageData ?: old.imageBase64 else null,
+                caption = if (hasMedia) caption ?: old.caption else null,
             )
         } else {
             isNew = true
@@ -487,10 +522,10 @@ class ChatSession(
                     clientId = remoteClientId,
                     status = MessageStatus.SENT,
                     kind = kind,
-                    mediaType = if (kind == "image") mediaType else null,
-                    fileName = if (kind == "image") fileName else null,
-                    imageBase64 = if (kind == "image") imageData else null,
-                    caption = if (kind == "image") caption else null,
+                    mediaType = if (hasMedia) mediaType else null,
+                    fileName = if (hasMedia) fileName else null,
+                    imageBase64 = if (hasMedia) imageData else null,
+                    caption = if (hasMedia) caption else null,
                 )
             )
         }

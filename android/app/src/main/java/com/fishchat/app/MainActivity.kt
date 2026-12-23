@@ -34,7 +34,6 @@ class MainActivity : ComponentActivity() {
         consumeOpenIntent(intent)
         requestNotificationPermissionIfNeeded()
         requestIgnoreBatteryOptimizationIfNeeded()
-        startChatService()
         enableEdgeToEdge()
         setContent {
             val requestedChat = pendingOpenContact.value
@@ -107,19 +106,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startChatService() {
-        try {
-            ContextCompat.startForegroundService(this, Intent(this, FishChatService::class.java))
-        } catch (_: Exception) {
-            // The chat still works in the foreground if the OS refuses the service.
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         ChatManager.setAppForeground(true)
         ChatManager.reconnectAll()
-        startChatService()
     }
 
     override fun onPause() {

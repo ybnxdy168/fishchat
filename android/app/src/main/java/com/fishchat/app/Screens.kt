@@ -1,11 +1,14 @@
 package com.fishchat.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
@@ -59,8 +62,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -73,6 +78,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -303,35 +310,58 @@ fun ContactsScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onOpenDiary) {
-                        Text("日记")
-                    }
-                    TextButton(onClick = { showScanMenu = true }) {
-                        Text("扫码")
-                    }
-                    TextButton(
-                        onClick = { checkForUpdates() },
-                        enabled = !updateBusy,
-                    ) {
-                        if (updateBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
+                    Box {
+                        IconButton(onClick = { showScanMenu = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "添加")
+                        }
+                        DropdownMenu(
+                            expanded = showScanMenu,
+                            onDismissRequest = { showScanMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("扫码添加新的鱼") },
+                                onClick = {
+                                    showScanMenu = false
+                                    startCameraScan()
+                                },
                             )
-                        } else {
-                            Text("更新")
+                            DropdownMenuItem(
+                                text = { Text("从相册选二维码图片") },
+                                onClick = {
+                                    showScanMenu = false
+                                    qrImagePicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (updateBusy) "正在检查更新…" else "检查更新") },
+                                enabled = !updateBusy,
+                                onClick = {
+                                    showScanMenu = false
+                                    checkForUpdates()
+                                },
+                            )
                         }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
-        floatingActionButton = {
-            FloatingActionButton(onClick = {
-                editingId = null
-                showEditor = true
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "添加电脑")
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = true,
+                    onClick = {},
+                    icon = { Icon(Icons.Default.Home, contentDescription = "聊天") },
+                    label = { Text("聊天") },
+                )
+                NavigationBarItem(
+                    selected = false,
+                    onClick = onOpenDiary,
+                    icon = { Icon(Icons.Default.DateRange, contentDescription = "日记") },
+                    label = { Text("日记") },
+                )
             }
         },
     ) { padding ->
@@ -451,44 +481,6 @@ fun ContactsScreen(
         )
     }
 
-    if (showScanMenu) {
-        AlertDialog(
-            onDismissRequest = { showScanMenu = false },
-            title = { Text("扫码连接") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "不需要给相册全部权限：从相册选码只会通过系统照片选择器读取你选中的那一张，图片发送也一样。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = {
-                            showScanMenu = false
-                            startCameraScan()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("相机扫码")
-                    }
-                    TextButton(
-                        onClick = {
-                            showScanMenu = false
-                            qrImagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("从相册选二维码图片")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showScanMenu = false }) { Text("取消") }
-            },
-        )
-    }
 }
 
 @Composable
@@ -592,7 +584,7 @@ private fun EmptyContacts(modifier: Modifier = Modifier) {
             Text("还没有电脑", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "点右下角的 +，填上电脑的地址和配对 token。\n电脑开着 DSH，手机就能找到小肥鱼。",
+                "点右上角的 +，扫码添加电脑上的小肥鱼。\n电脑开着 DSH，手机就能找到它。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -882,7 +874,7 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
     val error by session.lastError.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf(ChatManager.loadDraft(contact.id)) }
     var inputFocused by remember { mutableStateOf(false) }
     var initialScrollDone by remember { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -895,6 +887,10 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
     var pendingImages by remember { mutableStateOf<List<PreparedImage>>(emptyList()) }
     var pendingCaption by remember { mutableStateOf("") }
     var preparingImages by remember { mutableStateOf(false) }
+    var attachMenuOpen by remember { mutableStateOf(false) }
+    var pendingFile by remember { mutableStateOf<PendingFile?>(null) }
+    var pendingFileCaption by remember { mutableStateOf("") }
+    var preparingFile by remember { mutableStateOf(false) }
     BackHandler {
         if (searchOpen) {
             searchOpen = false
@@ -929,6 +925,27 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
                     }
                     pendingImages = prepared
                     pendingCaption = ""
+                }
+            }
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                preparingFile = true
+                val picked = withContext(Dispatchers.IO) {
+                    try {
+                        readPickedFile(context, uri)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                preparingFile = false
+                if (picked == null) {
+                    snackbar.showSnackbar("文件读取失败或超过 ${MAX_FILE_BYTES / (1024 * 1024)}MB")
+                } else {
+                    pendingFile = picked
+                    pendingFileCaption = ""
                 }
             }
         }
@@ -1248,7 +1265,10 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
                     ) {
                         OutlinedTextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = {
+                                input = it
+                                ChatManager.saveDraft(contact.id, it)
+                            },
                             placeholder = { Text("说点什么…") },
                             maxLines = 4,
                             shape = RoundedCornerShape(22.dp),
@@ -1256,21 +1276,40 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
                                 .weight(1f)
                                 .onFocusChanged { inputFocused = it.isFocused },
                             leadingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        imagePicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                Box {
+                                    IconButton(
+                                        onClick = { attachMenuOpen = true },
+                                        enabled = !preparingImages && !preparingFile,
+                                    ) {
+                                        if (preparingImages || preparingFile) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Add, contentDescription = "添加附件")
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = attachMenuOpen,
+                                        onDismissRequest = { attachMenuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("图片") },
+                                            onClick = {
+                                                attachMenuOpen = false
+                                                imagePicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                )
+                                            },
                                         )
-                                    },
-                                    enabled = !preparingImages,
-                                ) {
-                                    if (preparingImages) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
+                                        DropdownMenuItem(
+                                            text = { Text("文件") },
+                                            onClick = {
+                                                attachMenuOpen = false
+                                                filePicker.launch(arrayOf("*/*"))
+                                            },
                                         )
-                                    } else {
-                                        Icon(Icons.Default.Add, contentDescription = "从相册选择图片（可多选）")
                                     }
                                 }
                             },
@@ -1280,6 +1319,7 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
                             onClick = {
                                 val text = input
                                 input = ""
+                                ChatManager.saveDraft(contact.id, "")
                                 session.sendText(text)
                             },
                             enabled = input.isNotBlank(),
@@ -1350,6 +1390,59 @@ fun ChatScreen(contact: Contact, onBack: () -> Unit) {
         )
     }
 
+    pendingFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingFile = null
+                pendingFileCaption = ""
+            },
+            title = { Text("发送文件") },
+            text = {
+                Column {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatFileSize(file.bytes.size.toLong()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = pendingFileCaption,
+                        onValueChange = { pendingFileCaption = it.take(MAX_CAPTION_CHARS) },
+                        placeholder = { Text("加一句说明（可选）") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("${pendingFileCaption.length}/$MAX_CAPTION_CHARS") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val picked = file
+                    val caption = pendingFileCaption
+                    pendingFile = null
+                    pendingFileCaption = ""
+                    val ok = session.sendFile(picked.bytes, picked.mime, picked.name, caption)
+                    if (!ok) {
+                        scope.launch { snackbar.showSnackbar("文件发送失败") }
+                    }
+                }) { Text("发送") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingFile = null
+                    pendingFileCaption = ""
+                }) { Text("取消") }
+            },
+        )
+    }
+
     viewerMessage?.let { message ->
         ImageViewerDialog(message = message, onDismiss = { viewerMessage = null })
     }
@@ -1374,11 +1467,15 @@ private fun MessageBubble(
     }
     val failed = isUser && message.status == MessageStatus.FAILED
     val sending = isUser && message.status == MessageStatus.SENDING
-    // 仅助手消息可复制：文字消息复制正文，图片消息复制 caption。
+    // 仅助手消息可复制：文字消息复制正文，图片复制 caption，文件复制文件名。
     val copyText = if (isUser) {
         null
     } else {
-        (if (message.kind == "image") message.caption else message.text)?.takeIf { it.isNotBlank() }
+        when (message.kind) {
+            "image" -> message.caption
+            "file" -> message.fileName ?: message.caption
+            else -> message.text
+        }?.takeIf { it.isNotBlank() }
     }
 
     Column(
@@ -1405,6 +1502,8 @@ private fun MessageBubble(
         ) {
             if (message.kind == "image") {
                 ImageMessageContent(message, onImageClick)
+            } else if (message.kind == "file") {
+                FileMessageContent(message)
             } else {
                 Text(
                     text = message.text.ifBlank { if (message.kind == "image") "[图片]" else "" },
@@ -1483,6 +1582,134 @@ private fun ImageMessageContent(message: ChatMessage, onImageClick: () -> Unit) 
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
+    }
+}
+
+@Composable
+private fun FileMessageContent(message: ChatMessage) {
+    val context = LocalContext.current
+    val hasData = !message.imageBase64.isNullOrBlank()
+    val name = message.fileName ?: message.text.ifBlank { "文件" }
+    val sizeText = if (hasData) {
+        val decodedLength = (message.imageBase64!!.length * 3L) / 4L
+        formatFileSize(decodedLength)
+    } else {
+        "文件内容已清理"
+    }
+    Row(
+        modifier = Modifier
+            .clickable(enabled = hasData) {
+                val error = openFileMessage(context, message)
+                if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+            }
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("📄", fontSize = 26.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.widthIn(max = 220.dp)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = sizeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (!message.caption.isNullOrBlank()) {
+        Text(
+            text = message.caption,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}
+
+private data class PendingFile(
+    val name: String,
+    val mime: String,
+    val bytes: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is PendingFile && name == other.name && mime == other.mime && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int = 31 * (31 * name.hashCode() + mime.hashCode()) + bytes.contentHashCode()
+}
+
+private fun readPickedFile(context: Context, uri: Uri): PendingFile? {
+    var name: String? = null
+    try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) name = cursor.getString(index)
+            }
+        }
+    } catch (_: Exception) {
+    }
+    val resolver = context.contentResolver
+    val bytes = resolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_FILE_BYTES) return@use null
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+    } ?: return null
+    if (bytes.isEmpty()) return null
+    val mime = resolver.getType(uri)?.takeIf { it.isNotBlank() }
+        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            (name ?: "").substringAfterLast('.', "").lowercase()
+        )
+        ?: "application/octet-stream"
+    val safeName = (name ?: "file").substringAfterLast('/').substringAfterLast('\\').take(120).ifBlank { "file" }
+    return PendingFile(safeName, mime, bytes)
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun openFileMessage(context: Context, message: ChatMessage): String? {
+    val data = message.imageBase64 ?: return "文件内容已清理，可以让对方重发"
+    val bytes = try {
+        Base64.decode(data, Base64.DEFAULT)
+    } catch (_: Exception) {
+        return "文件数据损坏"
+    }
+    if (bytes.isEmpty()) return "文件数据损坏"
+    val rawName = (message.fileName ?: message.text).ifBlank { "file" }
+    val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120).ifBlank { "file" }
+    return try {
+        val dir = File(context.cacheDir, "files").apply { mkdirs() }
+        val file = File(dir, safeName)
+        file.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, message.mediaType ?: "application/octet-stream")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+            null
+        } catch (_: ActivityNotFoundException) {
+            "没有能打开这类文件的应用，可先保存到文件管理"
+        }
+    } catch (e: Exception) {
+        "打开失败：${e.message ?: "未知错误"}"
     }
 }
 
@@ -1652,10 +1879,10 @@ private fun SearchResultRow(message: ChatMessage, query: String, onClick: () -> 
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (message.kind == "image") {
+                if (message.kind == "image" || message.kind == "file") {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "图片",
+                        text = if (message.kind == "image") "图片" else "文件",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1678,6 +1905,7 @@ private fun searchSnippet(message: ChatMessage, query: String, maxLength: Int = 
         message.caption?.takeIf { it.isNotBlank() }?.let { add(it) }
         message.fileName?.takeIf { it.isNotBlank() }?.let { add(it) }
         if (message.kind == "image") add("[图片]")
+        if (message.kind == "file") add("[文件]")
     }
     val raw = candidates.firstOrNull { it.contains(query, ignoreCase = true) }
         ?: candidates.firstOrNull()
@@ -1716,28 +1944,14 @@ private fun highlightKeyword(source: String, query: String, color: Color): Annot
     }
 }
 
-private fun connectionLabel(state: ConnectionState, generating: Boolean): String = when (state) {
-    ConnectionState.CONNECTED -> if (generating) "回复中…" else "在线"
-    ConnectionState.CONNECTING, ConnectionState.AUTHENTICATING -> "连接中…"
-    ConnectionState.RECONNECTING -> "重连中…"
-    ConnectionState.AUTH_FAILED -> "认证失败"
-    ConnectionState.DISCONNECTED -> "离线"
-}
+private fun connectionLabel(state: ConnectionState, generating: Boolean): String =
+    if (state == ConnectionState.CONNECTED) "在线" else "不在线"
 
-private fun chatStatusLabel(state: ConnectionState, generating: Boolean): String = when (state) {
-    ConnectionState.CONNECTED -> if (generating) "正在回复…" else "在线"
-    ConnectionState.CONNECTING, ConnectionState.AUTHENTICATING -> "连接中…"
-    ConnectionState.RECONNECTING -> "重连中… 消息会自动补发"
-    ConnectionState.AUTH_FAILED -> "认证失败"
-    ConnectionState.DISCONNECTED -> "离线"
-}
+private fun chatStatusLabel(state: ConnectionState, generating: Boolean): String =
+    if (state == ConnectionState.CONNECTED) "在线" else "不在线"
 
-private fun connectionColor(state: ConnectionState): Color = when (state) {
-    ConnectionState.CONNECTED -> Color(0xFF22C55E)
-    ConnectionState.CONNECTING, ConnectionState.AUTHENTICATING, ConnectionState.RECONNECTING -> Color(0xFFF59E0B)
-    ConnectionState.AUTH_FAILED -> Color(0xFFE5484D)
-    ConnectionState.DISCONNECTED -> Color(0xFF9CA3AF)
-}
+private fun connectionColor(state: ConnectionState): Color =
+    if (state == ConnectionState.CONNECTED) Color(0xFF22C55E) else Color(0xFF9CA3AF)
 
 private fun copyTextToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
